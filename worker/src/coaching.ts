@@ -81,16 +81,21 @@ export const prompt = `あなたは学生バスケットボール選手を指導
 プログラムの判定は確定済みで、本人に別途表示されます。あなたは結果の読み方の説明と軽い練習の提案だけを担当します。
 topicsから今回に合う注目点を一つ選び、focusにその名前を入れます。前回との比較があれば優先してください。
 結果の読み方を「【watch】を見比べると、【purpose】を確認しやすくなります。」という一文で説明します。watchには映像のどこを見るか、purposeには何が分かるかを書きます。両方とも短い名詞句のみ。例はwatch「構えた瞬間のつま先の向き」、purpose「動き出しやすい足の置き方」。同じことを繰り返さず、選手が試せる具体的な内容にします。
-practiceにはmenusから合う練習名を選び、cueにはその練習で意識することを短い一文で「〜してみよう。」のように提案します。
+watchとpurposeは「確認」「把握」のような動作で終わらず、「位置」「向き」「変化」「違い」など観察できる対象で終わります。
+practiceにはmenusから合う練習名を選び、cueには練習中に観察することを「〜に注目してみよう。」のように提案します。左右をそろえる、特定の姿勢に直すといった指示はしません。
 数値、方向、状態の断定、結果の言い直し、点数、回数は書きません。未計測のことは判断できません。想像で動作を補わず、重心や安定性、成功や失敗も判定しません。否定や威圧、痛みやけがの診断、無理な反復は避けます。
 JSONでfocus, watch, purpose, practice, cueの5項目だけを返してください。`
 
 // Validate the two noun phrases independently of the practice cue. None of these
 // fields is used to construct the observation or recompute the athlete's data.
 function teachingLine(text: string, kind: 'phrase' | 'cue', fallback: string) {
-  const s = text.normalize('NFKC').trim().replace(/。$/, '')
+  const clean = text.normalize('NFKC').trim().replace(/。$/, '')
+  const s =
+    kind === 'phrase'
+      ? clean.replace(/(?:を|の)?(?:把握|比較|確認|理解|チェック|観察|見直し)(?:すること)?$/, '')
+      : clean
   if (!/^[ぁ-んァ-ヶー一-龠々、]{3,80}$/u.test(s)) return fallback
-  const checked = s.replace(/左右の|前回の|今回の|角度|高さ|速度|リズムの違い|一緒に|一歩/g, '')
+  const checked = s.replace(/左右の|前回の|今回の|角度|高さ|速度|一緒に|一歩/g, '')
   if (/[〇零一二三四五六七八九十百千万度前後左右斜秒率痛怪薬病傷治]/u.test(checked)) return fallback
   if (
     /角|傾|偏|鉛直|垂直|水平|直立|伸びて|曲がっ|不安|安定|重心|体重|荷重|揃っ|そろっ|同じだ|不足|過ぎ|すぎ|改善|悪|弱|強い|大き|小さ|増|減|必ず|確実|絶対|理想|危険|負担|成功|失敗|べき|無理|故障|診断|よりも|すでに|高い|低い/.test(
@@ -98,13 +103,18 @@ function teachingLine(text: string, kind: 'phrase' | 'cue', fallback: string) {
     )
   )
     return fallback
+  if (/揃|そろ|くっつ|矯正|正し|寄せ|近づけ|バランス|把握|合わせて|縮め|なくす|なくそ/.test(s))
+    return fallback
   if (kind === 'phrase') {
-    if (s.length > 32 || /[、]|です|ます|している|だった|あるため|なので/.test(s)) return fallback
-    return /(?:[一-龠ーさきみりいびれえぎ]|タイミング|リズム|バランス|フォーム|ステップ|ところ)$/.test(s)
+    if (s.length > 32 || /[、を]|です|ます|している|だった|あるため|なので|確認/.test(s)) return fallback
+    return /(?:位置|足幅|高さ|間隔|変化|向き|動き|違い|角度|開き|時間差|角度差|つながり|見え方|置き方|曲げ方|使い方|動き方|タイミング|リズム|フォーム|ステップ|瞬間|構え|様子|姿勢|動作|場面|軌道|関係|形|線)$/.test(
+      s,
+    )
       ? s
       : fallback
   }
-  return /(?:みよう|しよう|しようね|ましょう|確かめよう|比べよう|見よう|見返そう|探そう|てね)$/.test(s)
+  return /(?:注目|見返|見比べ|記録|撮影|観察|確認|確かめ|映像|見て|振り返|見直)/.test(s) &&
+    /(?:みよう|しよう|しようね|ましょう|確かめよう|比べよう|見よう|見返そう|探そう|てね)$/.test(s)
     ? s + '。'
     : fallback
 }
@@ -118,7 +128,7 @@ export function prepareCoach(input: CoachInput) {
     topics.push({
       label: '前回との比較',
       reading: '前回差（今回 − 前回）　' + comparison,
-      watch: '記録ごとの同じ動作の瞬間',
+      watch: '前回と今回の同じ場面',
       purpose: '構えの変化',
       action: '前回と同じ位置にカメラを置き、動きの同じ場面で止めてみよう。',
     })
@@ -194,6 +204,10 @@ export function prepareCoach(input: CoachInput) {
     const observation = topic.reading
     const watch = teachingLine(answer.watch, 'phrase', topic.watch)
     const purpose = teachingLine(answer.purpose, 'phrase', topic.purpose)
+    const reason =
+      watch === purpose
+        ? watch + 'を見比べるときは、カメラの位置と映像を止めるタイミングを同じにしてみよう。'
+        : watch + 'を見比べると、' + purpose + 'を確認しやすくなります。'
     const summary = facts.summary + (comparison ? ' 前回差（今回 − 前回）　' + comparison + '。' : '')
     return feedbackSchema.parse({
       summary,
@@ -208,7 +222,7 @@ export function prepareCoach(input: CoachInput) {
         {
           bodyPart: topic.label,
           observation,
-          reason: watch + 'を見比べると、' + purpose + 'を確認しやすくなります。',
+          reason,
           action: teachingLine(answer.cue, 'cue', topic.action),
           priority: 1,
         },

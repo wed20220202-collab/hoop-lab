@@ -16,7 +16,7 @@ const answer = {
   practice: '守備の構え直し',
   watch: '前回の構えと今回の構え',
   purpose: '動き始めの違い',
-  cue: '息を止めずに構えを作ってみよう。',
+  cue: '構えたときの足の向きに注目してみよう。',
 }
 describe('コーチの判定とAIの役割分担', () => {
   it('Groqは差分の方向と判定だけを受け取る。数値・画像・識別子を渡さない', () => {
@@ -54,6 +54,14 @@ describe('コーチの判定とAIの役割分担', () => {
     expect(
       plan.assemble({ ...answer, practice: '一歩スライドして静止' }).recommendedDrills[0].name,
     ).toBe('一歩スライドして静止')
+  })
+  it('映像を見返す説明に重複する語句や、姿勢の矯正指示を混ぜない', () => {
+    for (const purpose of ['膝の差を把握', '左右のバランス確認', '膝の角度の確認']) {
+      const point = plan.assemble({ ...answer, purpose, cue: '左右の膝を揃えてみよう。' })
+        .improvements[0]
+      expect(point.reason).not.toMatch(/把握を|確認を|バランス/)
+      expect(point.action).not.toContain('揃えて')
+    }
   })
   it.each([
     '右膝が左より10°伸びています。',

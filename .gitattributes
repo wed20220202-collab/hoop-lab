@@ -1,0 +1,8 @@
+* text=auto
+*.task binary
+*.wasm binary
+*.webp binary
+*.png binary
+*.jpg binary
+*.mjs text eol=lf
+*.yml text eol=lf

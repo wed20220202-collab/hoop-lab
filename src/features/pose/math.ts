@@ -1,0 +1,379 @@
+// Geometry in image space. No fixed target angles or physical force estimates.
+export const modes = {
+  shot: 'シュートフォーム',
+  free: 'フリースロー',
+  defense: 'ディフェンス姿勢',
+  dribble: 'ドリブル姿勢',
+  jump: 'ジャンプ動作',
+}
+export type Mode = keyof typeof modes
+export type Hand = 'left' | 'right'
+export type Direction = 'front' | 'side'
+export type Options = { mode: Mode; hand: Hand; direction: Direction }
+export type Point = { x: number; y: number; visibility: number }
+export type PoseFrame = { t: number; p: Point[] }
+export type Phase = { t: number; label: string }
+export type PoseDetail = {
+  width: number
+  height: number
+  kind: 'video' | 'image'
+  start: number
+  end: number
+  frames: PoseFrame[]
+  phases: Phase[]
+  focus: number
+  total: number
+}
+export type Metrics = Record<string, number>
+export const shoot = (mode: Mode) => mode === 'shot' || mode === 'free'
+export const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n))
+export const round = (n: number, precision = 1) => Number(n.toFixed(precision))
+export const mean = (x: number[]) => x.reduce((sum, y) => sum + y, 0) / x.length
+export const sd = (x: number[]) => {
+  const m = mean(x)
+  return Math.sqrt(mean(x.map((v) => (v - m) ** 2)))
+}
+const span = (x: number[]) => Math.max(...x) - Math.min(...x)
+export const hidden: Point = { x: 0, y: 0, visibility: 0 }
+export const visible = (p?: Point): p is Point =>
+  Boolean(
+    p &&
+    Number.isFinite(p.visibility) &&
+    p.visibility >= 0.55 &&
+    p.x >= 0 &&
+    p.x <= 1 &&
+    p.y >= 0 &&
+    p.y <= 1,
+  )
+export function redact(p: Point[]): Point[] {
+  // Keep the MediaPipe indexing. Discard facial coordinates before any persistence.
+  return p.map((q, i) =>
+    i < 11 || ![q.x, q.y, q.visibility].every(Number.isFinite)
+      ? hidden
+      : { x: round(q.x, 5), y: round(q.y, 5), visibility: round(q.visibility, 3) },
+  )
+}
+type XY = { x: number; y: number }
+export function project(p: XY, width: number, height: number, mirror = false): XY {
+  return { x: (mirror ? 1 - p.x : p.x) * width, y: p.y * height }
+}
+export function angle(a: XY, b: XY, c: XY): number | null {
+  const x = a.x - b.x,
+    y = a.y - b.y,
+    u = c.x - b.x,
+    v = c.y - b.y
+  const denom = Math.hypot(x, y) * Math.hypot(u, v)
+  if (!Number.isFinite(denom) || denom < 1e-8) return null
+  const cos = (x * u + y * v) / denom
+  return Number.isFinite(cos) ? (Math.acos(clamp(cos, -1, 1)) * 180) / Math.PI : null
+}
+export const joints: Record<number, [number, number, number]> = {
+  13: [11, 13, 15],
+  14: [12, 14, 16],
+  25: [23, 25, 27],
+  26: [24, 26, 28],
+}
+export function jointAngle(p: Point[], joint: number, w: number, h: number) {
+  if (!joints[joint]?.every((i) => visible(p[i]))) return null
+  const [a, b, c] = joints[joint].map((i) => project(p[i], w, h))
+  return angle(a, b, c)
+}
+export const side = (hand: Hand) => (hand === 'left' ? 0 : 1)
+export const labelOf = (hand: Hand) => (hand === 'left' ? '左' : '右')
+export const errorText = {
+  empty: '全身を検出できません。明るい場所で、頭から足先まで映してください。',
+  multiple: '複数の人を検出しました。自分だけが映る位置や区間を選び直してください。',
+  hidden: '関節が隠れています。もう少し離れて、肩・腰・膝・足首を映してください。',
+  track: '選手の位置が途切れています。カメラを固定し、1人だけが続けて映る区間を選んでください。',
+}
+export function checkPose(people: Point[][]): string | undefined {
+  if (people.length > 1) return errorText.multiple
+  const p = people[0]
+  if (!p || p.length !== 33) return errorText.empty
+  if (![0, 1].some((s) => [11 + s, 23 + s, 25 + s, 27 + s].every((i) => visible(p[i]))))
+    return errorText.hidden
+}
+// Isolate continuous recordings, rejecting cuts or a sudden change of subject.
+export function checkTrack(a: PoseFrame, b: PoseFrame) {
+  const good = [11, 12, 23, 24].filter((i) => visible(a.p[i]) && visible(b.p[i]))
+  if (good.length < 2 || !(b.t > a.t) || b.t - a.t > 0.65) return false
+  return mean(good.map((i) => Math.hypot(a.p[i].x - b.p[i].x, a.p[i].y - b.p[i].y))) < 0.27
+}
+export function smooth(frames: PoseFrame[]): PoseFrame[] {
+  // Symmetric filter to avoid shifting the estimated timing. No filling occluded joints.
+  return frames.map(({ t, p }, i) => ({
+    t,
+    p: p.map((q, j) => {
+      const a = frames[i - 1]?.p[j],
+        b = frames[i + 1]?.p[j]
+      if (!visible(q) || !visible(a) || !visible(b) || frames[i + 1].t - frames[i - 1].t > 0.45) return q
+      const filter = (k: 'x' | 'y') => {
+        const mid = (a[k] + b[k]) / 2
+        const clean = Math.abs(q[k] - mid) > Math.abs(a[k] - b[k]) + 0.03 ? mid : q[k]
+        return round(mid * 0.34 + clean * 0.66, 5)
+      }
+      return { ...q, x: filter('x'), y: filter('y') }
+    }),
+  }))
+}
+export function nearest(frames: PoseFrame[], t: number): PoseFrame {
+  return frames.reduce((a, b) => (Math.abs(t - a.t) <= Math.abs(t - b.t) ? a : b))
+}
+export function metricInfo(key: string, hand: Hand) {
+  const name = labelOf(hand),
+    s = side(hand),
+    hip = 23 + s,
+    elbow = 13 + s,
+    knee = 25 + s
+  const map: Record<string, [string, string, number]> = {
+    elbow: [name + '肘', '°', elbow],
+    knee: [name + '膝', '°', knee],
+    leftKnee: ['左膝（投影）', '°', 25],
+    rightKnee: ['右膝（投影）', '°', 26],
+    trunk: ['体幹と鉛直の差', '°', hip],
+    shoulder: ['肩と水平の差', '°', 11 + s],
+    shoulderGap: ['両肩の高低差', '%', 11 + s],
+    stance: ['足幅 / 体幹長', '倍', 27 + s],
+    widthRatio: ['足幅 / 肩幅', '倍', 27 + s],
+    pelvis: ['骨盤の横ずれ', '%', hip],
+    height: ['腰の高さ / 体幹長', '倍', hip],
+    wristHeight: [name + '手首と腰の高低差', '%', 15 + s],
+    setupKnee: ['セット時の' + name + '膝', '°', knee],
+    setupElbow: ['セット時の' + name + '肘', '°', elbow],
+    extension: ['肘の伸展量', '°', elbow],
+    timing: ['腕と膝の時間差', ' ms', elbow],
+    hold: ['腕の維持時間（推定）', ' 秒', elbow],
+    hipRange: ['腰の上下幅', '%', hip],
+    hipSD: ['腰の高さのばらつき', '%', hip],
+    shift: ['骨盤の左右移動幅', '%', hip],
+    leftSlide: ['左足の移動幅', '%', 27],
+    rightSlide: ['右足の移動幅', '%', 28],
+    spread: ['肘の伸展量のばらつき', '°', elbow],
+    attempts: ['動作候補', ' 回', elbow],
+    wristRange: [name + '手首の上下幅', '%', 15 + s],
+    leanSD: ['体幹角度のばらつき', '°', hip],
+    riseTime: ['腰が最高点に達するまで', ' 秒', hip],
+  }
+  const [label, unit, joint] = Object.hasOwn(map, key) ? map[key] : [key, '', hip]
+  return { label, unit, joint }
+}
+export function formatValue(key: string, n: number, hand: Hand) {
+  return Number.isFinite(n) ? n + metricInfo(key, hand).unit : '測定不可'
+}
+
+function sample({ p, t }: PoseFrame, w: number, h: number, opt: Options) {
+  const s = side(opt.hand),
+    front = opt.direction === 'front'
+  const pt = (i: number) => (visible(p[i]) ? project(p[i], w, h) : undefined)
+  const axis = (i: number) => {
+    const a = pt(i),
+      b = pt(i + 1)
+    return front ? a && b && { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : pt(i + s)
+  }
+  const shoulder = axis(11),
+    hip = axis(23),
+    ankle = axis(27),
+    wrist = pt(15 + s)
+  const torso = hip && shoulder ? Math.hypot(hip.x - shoulder.x, hip.y - shoulder.y) : 0
+  const scale = torso > h * 0.05 ? torso : 0
+  const m: Metrics = {}
+  function put(key: string, n: number | null | undefined, decimals = 1) {
+    if (n != null && Number.isFinite(n)) m[key] = round(n, decimals)
+  }
+  const knee = jointAngle(p, 25 + s, w, h)
+  const elbow = jointAngle(p, 13 + s, w, h)
+  if (shoot(opt.mode) || opt.mode === 'dribble') put('elbow', elbow)
+  if (front) {
+    put('leftKnee', jointAngle(p, 25, w, h))
+    put('rightKnee', jointAngle(p, 26, w, h))
+  } else put('knee', knee)
+  if (scale && hip && shoulder) {
+    put('trunk', (Math.atan2(Math.abs(shoulder.x - hip.x), hip.y - shoulder.y) * 180) / Math.PI)
+    if (ankle) put('height', (ankle.y - hip.y) / scale, 2)
+    if (wrist && opt.mode === 'dribble') put('wristHeight', ((hip.y - wrist.y) / scale) * 100)
+    if (front) {
+      const width = Math.abs(pt(11)!.x - pt(12)!.x)
+      const gap = Math.abs(pt(11)!.y - pt(12)!.y)
+      if (width > scale * 0.2) {
+        put('shoulder', (Math.atan2(gap, width) * 180) / Math.PI)
+        put('shoulderGap', (gap / scale) * 100)
+      }
+      if (ankle) {
+        const stance = Math.abs(pt(27)!.x - pt(28)!.x)
+        put('stance', stance / scale, 2)
+        if (width > scale * 0.2) put('widthRatio', stance / width, 2)
+        put('pelvis', (Math.abs(hip.x - ankle.x) / scale) * 100)
+      }
+    }
+  }
+  return { t, m, scale, knee, elbow, hip, shoulder, wrist, ankle, left: pt(27), right: pt(28) }
+}
+type Sample = ReturnType<typeof sample>
+type ShotPoint = Sample & { knee: number; elbow: number; hip: XY; shoulder: XY; wrist: XY }
+function shotPoint(f: Sample): f is ShotPoint {
+  return !!(f.knee != null && f.elbow != null && f.hip && f.shoulder && f.wrist && f.scale)
+}
+function peakSpeed(seq: ShotPoint[], key: 'knee' | 'elbow') {
+  // Times centred between samples, in seconds.
+  const slopes = seq
+    .slice(1)
+    .map((f, i) => ({ t: (f.t + seq[i].t) / 2, v: (f[key] - seq[i][key]) / (f.t - seq[i].t) }))
+  return slopes.reduce((a, b) => (a.v > b.v ? a : b))
+}
+// Signal gates suppress tiny tracking fluctuations. They are not coaching norms.
+export function shotMotion(samples: Sample[], scale: number) {
+  const phases: Phase[] = [],
+    extra: Metrics = {},
+    swings: number[] = []
+  let motion: ShotPoint[] = []
+  for (const f of samples) {
+    if (!shotPoint(f) || (motion.length && f.t - motion[motion.length - 1].t > 0.32)) motion = []
+    if (!shotPoint(f)) continue
+    motion.push(f)
+    motion = motion.filter((q) => f.t - q.t < 1.65)
+    if (motion.length < 4 || f.wrist.y >= f.shoulder.y) continue
+    const dip = motion.reduce((a, b) => (a.knee < b.knee ? a : b))
+    if (
+      f.knee - dip.knee < 9 ||
+      f.hip.y > dip.hip.y - 0.04 * scale ||
+      f.elbow - dip.elbow < 11 ||
+      f.wrist.y > dip.wrist.y - 0.18 * scale
+    )
+      continue
+    const prev = motion[motion.length - 2]
+    const next = samples[samples.indexOf(f) + 1]
+    if (
+      next &&
+      shotPoint(next) &&
+      next.t - f.t <= 0.32 &&
+      next.elbow > f.elbow + 1.5 &&
+      next.wrist.y < f.wrist.y + 0.02 * scale
+    )
+      continue
+    const rise = motion.slice(motion.indexOf(dip))
+    if (rise.length < 3 || f.elbow < prev.elbow - 5) continue
+    const arm = peakSpeed(rise, 'elbow'),
+      leg = peakSpeed(rise, 'knee')
+    if (!(arm.v > 0 && leg.v > 0)) continue
+    swings.push(round(f.elbow - dip.elbow))
+    if (swings.length === 1) {
+      const setup = motion[0]
+      if (setup.t < dip.t && setup.knee > dip.knee + 4 && setup.hip.y < dip.hip.y) {
+        phases.push({ label: 'セット', t: setup.t })
+        extra.setupKnee = round(setup.knee)
+        extra.setupElbow = round(setup.elbow)
+      }
+      phases.push(
+        { label: '沈み込み', t: dip.t },
+        { label: '伸び上がり', t: rise[1].t },
+        { label: 'リリース推定', t: f.t },
+      )
+      extra.extension = swings[0]
+      extra.timing = round((arm.t - leg.t) * 1000, 0)
+      const after = samples.filter((q) => q.t > f.t && q.t - f.t <= 1.5)
+      let last = f.t
+      for (const q of after) {
+        if (!shotPoint(q) || q.t - last > 0.32 || q.elbow < f.elbow - 12 || q.wrist.y >= q.shoulder.y)
+          break
+        if (last === f.t) phases.push({ label: 'フォロースルー', t: q.t })
+        last = q.t
+      }
+      if (last > f.t) extra.hold = round(last - f.t, 2)
+      const floor = dip.ankle?.y
+      if (floor != null) {
+        const airborne = [...rise, ...after].find((q) => q.ankle && q.ankle.y < floor - scale * 0.1)
+        const landing =
+          airborne && after.find((q) => q.ankle && q.t > airborne.t && q.ankle.y >= floor - scale * 0.05)
+        if (landing) phases.push({ label: '着地推定', t: landing.t })
+      }
+    }
+    motion = []
+  }
+  if (swings.length > 1) {
+    extra.attempts = swings.length
+    extra.spread = round(sd(swings))
+  }
+  return { phases, extra }
+}
+
+export function analyze(input: Omit<PoseDetail, 'focus' | 'phases'>, opt: Options) {
+  if (!input.frames.length) throw new Error(errorText.empty)
+  if (input.frames.some((f, i) => i > 0 && !checkTrack(input.frames[i - 1], f)))
+    throw new Error(errorText.track)
+  const frames = smooth(input.frames)
+  const seq = frames.map((f) => sample(f, input.width, input.height, opt))
+  const scales = seq.map((q) => q.scale).filter(Boolean)
+  if (!scales.length) throw new Error(errorText.hidden)
+  const scale = mean(scales)
+  let phases: Phase[] = [],
+    extra: Metrics = {}
+  const video = input.kind === 'video'
+  if (video && seq.length >= 4 && frames.length >= input.total * 0.65) {
+    const rangeOf = (key: string, values: (number | undefined)[], variation?: string) => {
+      const valid = values.filter((v): v is number => v !== undefined && Number.isFinite(v))
+      if (valid.length < 4 || valid.length < seq.length * 0.75) return
+      extra[key] = round((span(valid) / scale) * 100)
+      if (variation) extra[variation] = round((sd(valid) / scale) * 100)
+    }
+    rangeOf(
+      'hipRange',
+      seq.map((q) => q.hip?.y),
+      'hipSD',
+    )
+    const trunks = seq.map((q) => q.m.trunk).filter(Number.isFinite)
+    if (trunks.length >= 4 && trunks.length >= seq.length * 0.75) extra.leanSD = round(sd(trunks))
+    if (opt.direction === 'front') {
+      rangeOf(
+        'shift',
+        seq.map((q) => q.hip?.x),
+      )
+      rangeOf(
+        'leftSlide',
+        seq.map((q) => q.left?.x),
+      )
+      rangeOf(
+        'rightSlide',
+        seq.map((q) => q.right?.x),
+      )
+    }
+    if (opt.mode === 'dribble')
+      rangeOf(
+        'wristRange',
+        seq.map((q) => q.wrist?.y),
+      )
+    if (shoot(opt.mode) && opt.direction === 'side') {
+      const result = shotMotion(seq, scale)
+      phases = result.phases
+      extra = { ...extra, ...result.extra }
+    }
+    if (opt.mode === 'jump' && seq.every((q) => q.hip && q.ankle)) {
+      const top = seq.reduce((a, b) => (a.hip!.y < b.hip!.y ? a : b))
+      const before = seq.slice(0, seq.indexOf(top))
+      if (before.length >= 2) {
+        const low = before.reduce((a, b) => (a.hip!.y > b.hip!.y ? a : b))
+        if (low.hip!.y - top.hip!.y > scale * 0.12) {
+          phases.push({ label: '沈み込み', t: low.t }, { label: '腰の最高点', t: top.t })
+          extra.riseTime = round(top.t - low.t, 2)
+          const landing = seq.find((q) => q.t > top.t && q.ankle!.y >= low.ankle!.y - 0.05 * scale)
+          if (landing && top.ankle!.y < low.ankle!.y - 0.1 * scale)
+            phases.push({ label: '着地推定', t: landing.t })
+        }
+      }
+    }
+  }
+  const best = seq.reduce((a, b) => (Object.keys(a.m).length >= Object.keys(b.m).length ? a : b))
+  const focus = phases.find((p) => p.label === '沈み込み')?.t ?? best.t
+  const m = seq.find((q) => q.t === focus)!.m
+  if (!Object.keys(m).length) throw new Error(errorText.hidden)
+  const s = side(opt.hand),
+    keys = [11 + s, 23 + s, 25 + s, 27 + s]
+  if (shoot(opt.mode) || opt.mode === 'dribble') keys.push(13 + s, 15 + s)
+  if (opt.direction === 'front') keys.push(12 - s, 24 - s, 26 - s, 28 - s)
+  const confidence = round(
+    (mean(frames.map((f) => mean(keys.map((i) => (visible(f.p[i]) ? f.p[i].visibility : 0))))) *
+      frames.length) /
+      input.total,
+    2,
+  )
+  return { detail: { ...input, frames, phases, focus }, metrics: { ...m, ...extra }, confidence }
+}

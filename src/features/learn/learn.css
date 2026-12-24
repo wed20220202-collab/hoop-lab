@@ -1,0 +1,805 @@
+/* LEARN */
+.hliq-learn {
+  --hliq-orange: var(--orange);
+  --hliq-faint: color-mix(in srgb, var(--orange) 11%, var(--card));
+  gap: 20px;
+}
+[data-theme='light'] .hliq-learn {
+  --hliq-orange: #b4400a;
+}
+.hliq-display {
+  display: block;
+  font: italic 800 27px/1.1 var(--display);
+  letter-spacing: 0.015em;
+}
+.hliq-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.hliq-between .eyebrow {
+  margin: 0;
+}
+.hliq-learn header .eyebrow {
+  margin-bottom: 4px;
+}
+.hliq-learn .muted {
+  font-size: 14px;
+}
+.hliq-back {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.hliq-back:hover {
+  color: var(--text);
+}
+.hliq-learn progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 6px;
+  color: var(--orange);
+  border: 0;
+  background: var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.hliq-learn progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.hliq-learn progress::-webkit-progress-value {
+  background: var(--orange);
+  border-radius: 8px;
+}
+.hliq-learn progress::-moz-progress-bar {
+  background: var(--orange);
+  border-radius: 8px;
+}
+.hliq-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.hliq-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(24px, 4vw, 56px);
+  background: #141c29;
+  color: #f5f7fa;
+  border-color: #344052;
+}
+.hliq-hero > .hliq-sketch {
+  position: absolute;
+  z-index: -1;
+  width: 60%;
+  height: auto;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+}
+.hliq-hero h2 {
+  font-size: clamp(28px, 3vw, 48px);
+  letter-spacing: -0.03em;
+  margin: 3px 0 12px;
+}
+.hliq-hero p:not(.eyebrow) {
+  color: #c7d0df;
+  margin-bottom: 24px;
+  font-weight: 500;
+}
+.hliq-learn .hliq-hero .eyebrow {
+  color: #ff7438;
+}
+.hliq-summary {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  font-size: 14px;
+}
+.hliq-summary > progress {
+  min-width: 0;
+  flex: 1;
+}
+.hliq-summary > span {
+  color: var(--muted);
+}
+.hliq-summary b {
+  color: var(--text);
+}
+.hliq-summary > span b {
+  font: 700 21px/1 var(--display);
+}
+.hliq-destination {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 4px 18px;
+  padding: 24px;
+}
+.hliq-destination > svg {
+  grid-row: 1/3;
+}
+.hliq-destination > svg:last-child {
+  grid-column: 3;
+}
+.hliq-destination > p {
+  grid-column: 2;
+}
+.hliq-hero:hover,
+.hliq-destination:hover,
+.hliq-game-card:hover,
+.hliq-category:hover,
+.hliq-choice:not(:disabled):hover {
+  border-color: var(--orange);
+}
+.hliq-comment {
+  background: var(--panel);
+  padding: 15px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.75;
+}
+.hliq-comment strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+  color: var(--lime);
+}
+.hliq-comment p + p,
+.hliq-comment > p:last-of-type {
+  margin-top: 8px;
+}
+.hliq-history {
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  padding-top: 5px;
+}
+.hliq-history > div,
+.hliq-history p {
+  margin: 10px 0;
+}
+.hliq-history summary {
+  display: list-item;
+  min-height: 44px;
+}
+.hliq-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--blue);
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.hliq-quizIntro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 28px;
+}
+.hliq-quizIntro h2 {
+  margin: 0 0 8px;
+  font-size: 24px;
+}
+.hliq-quizIntro .stack {
+  gap: 8px;
+  min-width: 230px;
+}
+.hliq-category {
+  display: grid;
+  align-items: center;
+  text-align: left;
+  grid-template-columns: auto 1fr auto auto;
+  gap: 16px;
+}
+.hliq-category progress {
+  height: 4px;
+  margin-top: 8px;
+}
+.hliq-category .muted {
+  font-size: 13px;
+}
+.hliq-test {
+  max-width: 950px;
+  width: 100%;
+  margin-inline: auto;
+}
+.hliq-test .card {
+  padding: clamp(18px, 2.3vw, 32px);
+  gap: 20px;
+}
+.hliq-test .hliq-between .eyebrow {
+  font-size: 22px;
+  font-style: italic;
+  letter-spacing: 0.02em;
+}
+.hliq-label {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.hliq-question {
+  line-height: 1.7;
+}
+.hliq-interactive {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(270px, 0.9fr) minmax(0, 1fr);
+  gap: 22px;
+}
+.hliq-choices {
+  display: grid;
+  gap: 10px;
+}
+.hliq-choice {
+  padding: 14px 17px;
+  min-height: 58px;
+  background: var(--panel);
+  border: 1px solid transparent;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 14px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.hliq-choice > span {
+  font: 700 20px/1 var(--display);
+  color: var(--muted);
+}
+.hliq-choice svg {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.hliq-binary {
+  grid-template-columns: 1fr 1fr;
+}
+.hliq-binary .hliq-choice {
+  justify-content: center;
+  min-height: 86px;
+  font-size: 30px;
+}
+.hliq-binary .hliq-choice svg {
+  margin-left: 0;
+}
+.hliq-choice:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+.hliq-choice.hliq-correct {
+  color: var(--success);
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, var(--card));
+}
+.hliq-choice.hliq-missed {
+  color: var(--red);
+  border-color: var(--red);
+  background: color-mix(in srgb, var(--red) 10%, var(--card));
+}
+.hliq-explanation {
+  gap: 10px;
+}
+.hliq-quizResult {
+  margin: auto;
+  width: min(100%, 540px);
+}
+.hliq-game-card {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto 1fr auto;
+  text-align: left;
+  gap: 20px;
+  padding: 28px;
+}
+.hliq-game-card .hliq-display {
+  margin-bottom: 5px;
+}
+.hliq-symbol {
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, currentColor 9%, var(--panel));
+  height: 66px;
+  aspect-ratio: 1;
+  border-radius: 15px;
+}
+.hliq-game-wrap {
+  margin-inline: auto;
+  width: min(100%, 560px);
+  gap: 10px;
+}
+.hliq-game-wrap > .card {
+  padding: clamp(18px, 3vw, 32px);
+}
+.hliq-gameQuestion {
+  text-align: center;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+}
+.hliq-court {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 440px;
+  border-radius: 12px;
+  overflow: hidden;
+  margin: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.hliq-court g[role='button']:focus-visible {
+  outline: 2px solid #ff641f;
+}
+.hliq-caption {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 8px auto 0;
+}
+.hliq-options,
+.hliq-tools,
+.hliq-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.hliq-options > button,
+.hliq-options > div,
+.hliq-tools > button,
+.hliq-icon {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 700;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  line-height: 1.32;
+  background: var(--panel);
+}
+.hliq-options > div {
+  padding: 8px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #0c1421;
+  font-size: 12px;
+  text-align: center;
+}
+.hliq-options > div > b {
+  font-size: 25px;
+}
+.hliq-learn [aria-pressed='true'] {
+  border-color: var(--orange);
+  color: var(--hliq-orange);
+  background: var(--hliq-faint);
+}
+.hliq-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.hliq-meter progress {
+  min-width: 0;
+}
+.hliq-empty-meter {
+  height: 21px;
+}
+.hliq-reaction,
+.hliq-dribble {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: clamp(220px, 36svh, 360px);
+  width: 100%;
+  gap: 18px;
+  font-weight: 800;
+  font-size: clamp(20px, 4vw, 30px);
+  border-radius: 14px;
+  background: #842d42;
+  color: #fff;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.hliq-reaction {
+  transition: none;
+}
+.hliq-reaction.hliq-go {
+  background: #31d89b;
+  color: #091913;
+}
+.hliq-react-result {
+  background: var(--panel);
+  color: var(--text);
+}
+.hliq-dribble {
+  min-height: 42svh;
+  font-size: clamp(21px, 5vw, 32px);
+}
+.hliq-dribble b {
+  font:
+    700 clamp(90px, 17vw, 156px)/1 Arial,
+    sans-serif;
+}
+.hliq-count {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+.hliq-count .btn {
+  padding: 8px 0;
+  font-size: 16px;
+}
+.hliq-end {
+  text-align: center;
+  padding: 22px 12px;
+}
+.hliq-end .hliq-display {
+  font-size: 72px;
+  margin-bottom: 12px;
+}
+.hliq-end .hliq-display small {
+  color: var(--muted);
+  font-size: 30px;
+}
+.hliq-end strong {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--lime);
+  margin: 8px auto;
+}
+.hliq-end p {
+  margin-bottom: 4px;
+}
+/* Tactics board */
+.hliq-folder {
+  padding: 8px 18px;
+}
+.hliq-folder summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  font-size: 14px;
+}
+.hliq-folder summary::-webkit-details-marker {
+  display: none;
+}
+.hliq-folder summary::after {
+  content: '';
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  width: 8px;
+  height: 8px;
+  margin: -3px 5px 0 6px;
+}
+.hliq-folder[open] summary::after {
+  transform: rotate(-135deg);
+  margin-top: 3px;
+}
+.hliq-folder summary > span {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.hliq-folder > .stack {
+  padding: 12px 0 10px;
+}
+.hliq-lessons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.hliq-saved {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.hliq-saved > button:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-height: 44px;
+  font-weight: 600;
+}
+.hliq-saved small {
+  display: block;
+  font-weight: 400;
+}
+.hliq-board {
+  touch-action: none;
+  border-radius: 8px;
+  max-width: 560px;
+  cursor: crosshair;
+}
+.hliq-board.hliq-full {
+  max-width: min(340px, calc((100svh - 215px) / 1.8));
+  min-width: min(230px, 100%);
+}
+.hliq-workbench {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr);
+  gap: 16px;
+}
+.hliq-drawing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px;
+}
+.hliq-tools > button {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  padding: 8px 2px;
+  white-space: nowrap;
+  min-height: 54px;
+}
+.hliq-tools > button:nth-child(4) {
+  flex: 1.35;
+}
+.hliq-view {
+  min-width: 140px;
+}
+.hliq-view > button {
+  font-size: 13px;
+}
+.hliq-icon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex: none;
+}
+.hliq-icon:hover:not(:disabled) {
+  color: var(--hliq-orange);
+}
+.hliq-actions {
+  gap: 0;
+}
+.hliq-actions .hliq-icon {
+  background: transparent;
+}
+.hliq-drawing .hliq-caption {
+  margin: 0;
+}
+.hliq-steps {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
+  gap: 6px;
+}
+.hliq-steps select {
+  width: 100%;
+  text-align: center;
+  padding: 5px;
+}
+.hliq-play {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  gap: 10px;
+}
+.hliq-board-side hr {
+  height: 0;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.hliq-field {
+  font-size: 14px;
+  font-weight: 600;
+}
+.hliq-field span {
+  margin-left: 10px;
+  font-size: 12px;
+  color: var(--warn);
+}
+.hliq-field input {
+  width: 100%;
+  margin-top: 8px;
+  font-weight: 400;
+}
+@media (max-width: 860px) {
+  .hliq-category {
+    gap: 10px;
+  }
+  .hliq-game-card {
+    padding: 18px;
+    gap: 14px;
+  }
+  .hliq-destination {
+    padding: 18px;
+    gap: 6px 12px;
+  }
+  .hliq-symbol {
+    height: 53px;
+  }
+  .hliq-game-card .hliq-display {
+    font-size: 23px;
+  }
+}
+@media (max-width: 720px) {
+  .hliq-workbench,
+  .hliq-interactive,
+  .hliq-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hliq-learn {
+    gap: 14px;
+  }
+  .hliq-pair,
+  .hliq-interactive {
+    gap: 12px;
+  }
+  .hliq-hero {
+    padding: 22px 18px;
+  }
+  .hliq-hero > .hliq-sketch {
+    width: 55%;
+    top: 59%;
+  }
+  .hliq-hero h2 {
+    font-size: 24px;
+  }
+  .hliq-hero p:not(.eyebrow) {
+    font-size: 13px;
+    margin-bottom: 19px;
+  }
+  .hliq-destination h2 {
+    font-size: 17px;
+  }
+  .hliq-summary {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 7px 9px;
+    font-size: 13px;
+  }
+  .hliq-summary > progress {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .hliq-summary > span:first-of-type {
+    grid-column: 1/3;
+    grid-row: 3;
+  }
+  .hliq-summary > span:last-of-type {
+    grid-column: 3;
+    grid-row: 3;
+  }
+  .hliq-summary > svg {
+    width: 18px;
+  }
+  .hliq-learn .muted,
+  .hliq-learn .hliq-label,
+  .hliq-comment {
+    font-size: 13px;
+  }
+  .hliq-category .muted {
+    font-size: 12px;
+  }
+  .hliq-quizIntro {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 18px;
+  }
+  .hliq-quizIntro h2 {
+    font-size: 21px;
+  }
+  .hliq-test .card {
+    gap: 14px;
+    padding: 15px;
+  }
+  .hliq-choice {
+    padding: 12px 14px;
+    font-size: 14px;
+    min-height: 48px;
+  }
+  .hliq-game-wrap > .card {
+    padding: 15px;
+    gap: 13px;
+  }
+  .hliq-steps select {
+    padding: 4px;
+  }
+  .hliq-actions,
+  .hliq-drawing .hliq-between {
+    gap: 0;
+  }
+  .hliq-drawing {
+    padding: 10px;
+    gap: 10px;
+  }
+  .hliq-folder {
+    padding: 7px 12px;
+  }
+  .hliq-folder summary {
+    gap: 6px;
+    font-size: 13px;
+  }
+  .hliq-folder summary::after {
+    margin-left: 3px;
+  }
+  .hliq-lessons {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hliq-lessons .btn {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+  .hliq-tools {
+    gap: 4px;
+  }
+  .hliq-tools > button {
+    font-size: 11px;
+  }
+  .hliq-back {
+    font-size: 13px;
+  }
+}
+@media (max-width: 420px) {
+  .hliq-hero > .hliq-sketch {
+    width: 51%;
+    top: 55%;
+  }
+  .hliq-learn header h1 {
+    font-size: 22px;
+  }
+  .hliq-view {
+    min-width: 120px;
+  }
+}
+@media (max-height: 880px) {
+  .hliq-learn:has(> .hliq-playing) > header {
+    display: none;
+  }
+  .hliq-playing > .card {
+    gap: 10px;
+    padding: 14px;
+  }
+  .hliq-playing .hliq-court {
+    width: min(100%, max(245px, calc((100svh - 382px - env(safe-area-inset-bottom)) / 0.9)));
+  }
+  .hliq-playing > .card > .row:first-child .hliq-display {
+    font-size: 22px;
+  }
+  .hliq-playing > .card > .row:first-child svg {
+    height: 20px;
+    width: 20px;
+  }
+}
+@media (max-height: 690px) {
+  .hliq-playing > .card {
+    gap: 8px;
+    padding: 12px;
+  }
+  .hliq-playing .hliq-reaction {
+    min-height: 30svh;
+  }
+  .hliq-playing > .card > .row:first-child {
+    display: none;
+  }
+}

@@ -1,0 +1,35 @@
+# 外部AIコーチの設定（任意）
+
+フォーム分析、比較、ローカルアドバイスに外部サービスは不要です。外部AIを使用しない場合は環境変数を設定せず、利用設定をオフのままにします。
+
+## 管理者の準備
+
+1. [Groqの公式ガイド](https://console.groq.com/docs/quickstart)と[モデル情報](https://console.groq.com/docs/model/openai/gpt-oss-20b)を確認します。実装時点でモデルID `openai/gpt-oss-20b` を確認しました。アカウントごとの利用可否は管理画面で確認します。
+2. [Groq Console](https://console.groq.com/keys) で専用のAPIキーを作成します。共有PCではキーを保存しないでください。
+3. Cloudflareにサインインし、Workers Freeで運用できることを確認します。`worker/wrangler.jsonc` の `ALLOWED_ORIGINS` を、例として `https://YOUR_NAME.github.io` に変更します。パス、末尾スラッシュ、ワイルドカードは不要です。複数の場合はカンマで区切ります。不要な開発用オリジンは公開時に外します。
+4. アプリのルートで次を実行します。初回はSecretがないため、Workerは503で応答します。最後のコマンドで表示される入力プロンプトにキーを貼ります。[WorkersのSecretの公式手順](https://developers.cloudflare.com/workers/configuration/secrets/)
+
+```sh
+npm ci
+npx wrangler login
+npx wrangler deploy --dry-run --config worker/wrangler.jsonc
+npm run deploy:worker
+npx wrangler secret put GROQ_API_KEY --config worker/wrangler.jsonc
+```
+
+5. GitHubリポジトリの Settings → Secrets and variables → Actions → Variables に `VITE_API_BASE_URL` を追加します。値は `https://hoop-lab-coach.YOUR_SUBDOMAIN.workers.dev` のようなURLのみです。Actions → Deploy HOOP LAB → Run workflow から再ビルドします。フロントエンドにキーを入れる設定はありません。
+6. 端末の設定で送信内容を確認し、同意した場合のみ外部AIを有効にします。分析結果 → 外部AIコーチ → 送信データを確認 → 数値を送信してアドバイスを受ける、の順に操作します。結果は「AIコーチのコメント · Groq」として区別されます。
+
+## ローカルでWorkerを試す
+
+`worker/.dev.vars.example` を同じフォルダーの `.dev.vars` にコピーし、必要なら開発用の鍵を設定します。これはGitの対象外です。`npm run worker` と `npm run dev` は別々のターミナルで実行します。ルートの `.env.example` を `.env.local` としてコピーし、`VITE_API_BASE_URL=http://127.0.0.1:8787` に設定してからViteを再起動します。Wranglerが異なるポートを出した場合はその値に合わせます。鍵を設定した実送信にはGroqの通信枠を消費します。
+
+## 送信・検証と利用枠
+
+- `POST /api/coach` は許可したOriginとJSONのみ受け付けます。最大4,096バイトで、Content-Lengthのないリクエストも読み取り時に制限します。URLクエリと未知の入力キーを拒否します。
+- Zodで検査したモード・利き手・計測値・差分・信頼度のみWorkerの固定プロンプトに渡します。自由文、識別子、画像、座標を受け取るフィールドはありません。Groqの[JSON Objectモード](https://console.groq.com/docs/structured-outputs)を使用し、構造・文字数・件数・改善候補の優先度をWorkerとブラウザで再検証します。
+- 同一入力に対する回答は端末にキャッシュします。Workerは同一インスタンス内で、モデル・許可元・検証済み入力のハッシュと回答を最大64件、再利用期限5分で扱います。永続DBを使いません。Workerは16秒、クライアントは約19.5秒で待機を中止します。上流の認証エラー・429・異常なJSON・タイムアウトでは端末内の助言が残ります。自動再試行はしません。
+- Origin制限は認証ではありません。[Cloudflareのレート制限](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)を別に使用し、接続元IPごとに毎分3回、拠点全体の上流リクエストは毎分8回に設定しました。IPは制限判定にのみ使います。学校の共有回線では複数人で枠を使います。制限は拠点ごとの概算で、世界全体の厳密な上限にはなりません。一般公開で悪用が続く場合は、Workerを無効化するか、学校の認証やTurnstileを追加してください。これらは同梱していません。
+- 無料枠内で運営するには、[Groqの利用制限](https://console.groq.com/docs/rate-limits)と[Cloudflareの契約](https://developers.cloudflare.com/workers/platform/pricing/)を確認し、無料プランを維持します。アプリ側には有料枠の購入・自動課金・別モデルへの切り替え処理がありません。有料アカウントの費用はプロバイダー側で管理してください。
+- APIを停止する場合はWorkerのSecretを削除するか、Groqで鍵を失効させます。GitHubのURL変数も削除して再デプロイします。モデル変更時は `GROQ_MODEL` を編集してWorkerだけを再デプロイし、JSON応答・無料枠・返答の品質を再確認します。
+

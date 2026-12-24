@@ -1,0 +1,240 @@
+import {
+  analyze,
+  checkPose,
+  checkTrack,
+  errorText,
+  round,
+  type Options,
+  type Point,
+  type PoseFrame,
+} from './math'
+import type { createEngine } from './engine'
+
+export const badVideo =
+  '動画を開けません。端末で再生できる MP4（H.264）や WebM に変換するか、別のファイルを選んでください。'
+export const badImage = '画像を開けません。JPEG / PNG 形式で保存し直してください。'
+export const engineError =
+  '骨格検出を開始できません。通信環境のよい場所で再読み込みし、最新版の Safari または Chrome で WebGL を有効にしてください。'
+export const maxClip = 30
+export type Source = { blob: Blob; kind: 'image' | 'video'; duration?: number }
+export function inputFile(file: File): Source {
+  const image =
+    /^image\/(jpeg|jpg|png|webp|avif|hei[cf]|bmp)$/i.test(file.type) ||
+    /\.(jpe?g|webp|png|hei[cf]|avif|bmp)$/i.test(file.name)
+  const video = file.type.startsWith('video/') || /\.(m(p4|ov|4v)|webm)$/i.test(file.name)
+  if (!image && !video) throw new Error('画像または動画ファイルを選んでください。')
+  if (!file.size) throw new Error(image ? badImage : badVideo)
+  return { kind: image ? 'image' : 'video', blob: file }
+}
+export function recordTypes() {
+  if (typeof MediaRecorder === 'undefined') return []
+  const candidates = [
+    'video/mp4;codecs=avc1.42E01E',
+    'video/mp4',
+    'video/webm;codecs=vp8',
+    'video/webm',
+    'video/quicktime',
+  ]
+  return candidates.filter((type) => MediaRecorder.isTypeSupported?.(type))
+}
+export const recordType = () => recordTypes()[0]
+export async function cameraStream(front: boolean) {
+  if (!navigator.mediaDevices?.getUserMedia)
+    throw new Error(
+      'カメラを利用できません。HTTPS または localhost で開くか、端末の画像・動画を選んでください。',
+    )
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: front ? 'user' : 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+      audio: false,
+    })
+  } catch (e) {
+    const name = (e as DOMException).name
+    if (name === 'NotAllowedError' || name === 'SecurityError')
+      throw new Error(
+        'カメラの使用が許可されていません。ブラウザのサイト設定から許可するか、端末の画像・動画を選んでください。',
+      )
+    if (name === 'NotFoundError' || name === 'OverconstrainedError')
+      throw new Error('利用できるカメラが見つかりません。端末の画像・動画を選んでください。')
+    throw new Error(
+      'カメラを起動できません。ほかのアプリで使用中の場合は閉じてからもう一度お試しください。',
+    )
+  }
+}
+function abort() {
+  return new DOMException('中止しました', 'AbortError')
+}
+
+export function createDetector(video: boolean, width: number, height: number, signal: AbortSignal) {
+  const base = new URL(import.meta.env.BASE_URL, document.baseURI).href
+  const canvas = document.createElement('canvas')
+  const scale = Math.min(1, 1024 / Math.max(width, height))
+  canvas.width = Math.round(width * scale)
+  canvas.height = Math.round(height * scale)
+  const ctx = canvas.getContext('2d', { alpha: false })
+  let worker: Worker | undefined, engine: Awaited<ReturnType<typeof createEngine>> | undefined
+  let rejectPending: ((reason: Error) => void) | undefined
+  if (
+    typeof Worker !== 'undefined' &&
+    typeof OffscreenCanvas !== 'undefined' &&
+    typeof createImageBitmap === 'function'
+  ) {
+    try {
+      worker = new Worker(new URL('./pose.worker.ts', import.meta.url), { type: 'module' })
+    } catch {
+      /* fallback */
+    }
+  }
+  function close() {
+    rejectPending?.(abort())
+    worker?.terminate()
+    worker = undefined
+    engine?.close()
+    engine = undefined
+    canvas.width = canvas.height = 0
+    signal.removeEventListener('abort', close)
+  }
+  signal.addEventListener('abort', close, { once: true })
+  async function offThread(w: Worker, time: number) {
+    const image = await createImageBitmap(canvas)
+    if (signal.aborted) {
+      image.close()
+      throw abort()
+    }
+    return new Promise<Point[][]>((resolve, reject) => {
+      const timer = setTimeout(() => finish(), 25000)
+      function finish(poses?: Point[][]) {
+        clearTimeout(timer)
+        rejectPending = undefined
+        if (poses) resolve(poses)
+        else reject(new Error(engineError))
+      }
+      rejectPending = () => finish()
+      w.onerror = (e) => {
+        e.preventDefault()
+        finish()
+      }
+      w.onmessage = ({ data }) => finish(data.poses)
+      try {
+        w.postMessage({ image, time, base, video }, [image])
+      } catch {
+        image.close()
+        finish()
+      }
+    })
+  }
+  async function detect(input: HTMLImageElement | HTMLVideoElement, time: number): Promise<Point[][]> {
+    if (signal.aborted) throw abort()
+    if (!ctx) throw new Error(engineError)
+    ctx.drawImage(input, 0, 0, canvas.width, canvas.height)
+    if (worker) {
+      try {
+        return await offThread(worker, time)
+      } catch {
+        if (signal.aborted) throw abort()
+        worker?.terminate()
+        worker = undefined
+      }
+    }
+    try {
+      if (!engine) {
+        const { createEngine } = await import('./engine')
+        if (signal.aborted) throw abort()
+        engine = await createEngine(base, video, false)
+        if (signal.aborted) {
+          close()
+          throw abort()
+        }
+      }
+      return engine.detect(canvas, time)
+    } catch {
+      throw signal.aborted ? abort() : new Error(engineError)
+    }
+  }
+  return { detect, close }
+}
+export function seek(video: HTMLVideoElement, t: number, signal: AbortSignal) {
+  if (signal.aborted) return Promise.reject(abort())
+  if (!video.seeking && video.readyState >= 2 && Math.abs(video.currentTime - t) < 0.001)
+    return Promise.resolve()
+  return new Promise<void>((resolve, reject) => {
+    function finish() {
+      clearTimeout(timer)
+      video.removeEventListener('seeked', finish)
+      video.removeEventListener('error', fail)
+      signal.removeEventListener('abort', fail)
+      resolve()
+    }
+    function fail() {
+      reject(signal.aborted ? abort() : new Error(badVideo))
+      finish()
+    }
+    const timer = setTimeout(fail, 7000)
+    signal.addEventListener('abort', fail, { once: true })
+    video.addEventListener('seeked', finish, { once: true })
+    video.addEventListener('error', fail, { once: true })
+    try {
+      video.currentTime = t
+    } catch {
+      fail()
+    }
+  })
+}
+export async function scan(
+  input: HTMLImageElement | HTMLVideoElement,
+  opt: Options,
+  start: number,
+  end: number,
+  signal: AbortSignal,
+  onProgress: (progress: number, frame?: PoseFrame) => void,
+) {
+  const video = input instanceof HTMLVideoElement
+  const width = video ? input.videoWidth : input.naturalWidth
+  const height = video ? input.videoHeight : input.naturalHeight
+  if (!width || !height) throw new Error(video ? badVideo : badImage)
+  if (video) {
+    input.pause()
+    if (!(end > start) || end - start > maxClip + 0.001)
+      throw new Error('分析区間は ' + maxClip + ' 秒以内にしてください。')
+  }
+  const detector = createDetector(video, width, height, signal)
+  const frames: PoseFrame[] = []
+  let total = 0,
+    hidden = false
+  const duration = end - start
+  // Target 12 samples per second. Adapt to both device latency and clip duration.
+  let step = Math.max(1 / 12, duration / 180)
+  try {
+    for (let t = start; !video || t < end - 0.001; t += step) {
+      if (video) await seek(input, t, signal)
+      if (signal.aborted) throw abort()
+      const init = performance.now()
+      const poses = await detector.detect(input, Math.round((t - start) * 1000))
+      const latency = (performance.now() - init) / 1000
+      if (total >= 1)
+        step = Math.max(1 / 12, duration / 180, 0.68 * step + 0.32 * Math.min(0.2, latency * 0.85))
+      total++
+      const problem = checkPose(poses)
+      if (problem === errorText.multiple) throw new Error(problem)
+      if (problem === errorText.hidden) hidden = true
+      const frame = problem ? undefined : { t: round(t, 4), p: poses[0] }
+      if (frame) {
+        const last = frames[frames.length - 1]
+        if (last && !checkTrack(last, frame)) throw new Error(errorText.track)
+        frames.push(frame)
+      }
+      onProgress(video ? Math.min(1, (t - start + step) / duration) : 1, frame)
+      if (!video) break
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    if (!frames.length || (video && frames.length < total * 0.5))
+      throw new Error(hidden ? errorText.hidden : errorText.empty)
+    return analyze({ width, height, frames, start, end, kind: video ? 'video' : 'image', total }, opt)
+  } finally {
+    detector.close()
+  }
+}

@@ -1,0 +1,148 @@
+.identity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 26px;
+  flex-wrap: wrap;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.identity i {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 58px;
+  height: 58px;
+  color: var(--orange);
+  background: #ff641f19;
+}
+.identity > .row > div {
+  flex: 1;
+  min-width: 0;
+}
+.identity .muted {
+  font-size: 14px;
+}
+.profile-stats {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 22px 8px;
+  padding: 25px 0 10px;
+}
+.profile-stats p {
+  font-size: 12px;
+  color: var(--muted);
+}
+.profile-stats b {
+  font-size: 20px;
+  font-weight: 800;
+  display: block;
+  margin-top: 4px;
+}
+.badges {
+  display: grid;
+  gap: 12px;
+  margin-top: 19px;
+}
+.badges span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 14px;
+}
+.badges .earned {
+  color: var(--success);
+  font-weight: 700;
+}
+#history,
+#data {
+  scroll-margin-top: 90px;
+}
+.profile-history {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+  padding: 0 0 14px;
+}
+.profile-history small {
+  font-weight: 400;
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.profile-history span {
+  flex: 1;
+}
+.profile-history > svg:first-child {
+  color: var(--orange);
+}
+.prefs {
+  max-width: 860px;
+  margin: auto;
+}
+.prefs p:not(.eyebrow) {
+  color: var(--muted);
+  font-size: 14px;
+}
+.prefs .row > .btn {
+  flex: auto;
+}
+.prefs input[type='checkbox'] {
+  width: 21px;
+  height: 21px;
+}
+.prefs .prefCheck {
+  min-height: 48px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.prefs .btn.danger,
+.danger {
+  color: var(--red);
+}
+.data-entry {
+  display: flex;
+  align-items: center;
+  padding: 10px 0;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.data-entry > div {
+  flex: 1;
+  min-width: 0;
+}
+.data-entry > div small {
+  color: var(--muted);
+  display: block;
+}
+.data-entry button {
+  padding: 11px;
+}
+.data-entry:last-child {
+  border-bottom: 0;
+}
+.data-entry b {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1170px) {
+  .profile-stats {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .profile-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .profile-stats b {
+    font-size: 18px;
+  }
+  .identity {
+    gap: 15px;
+  }
+}

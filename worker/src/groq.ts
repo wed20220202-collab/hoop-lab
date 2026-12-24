@@ -1,0 +1,142 @@
+import { z } from 'zod'
+import { prompt, type prepareCoach } from './coaching'
+import type { Feedback } from '../../src/coachSchema'
+import type { Env } from './index'
+
+type Plan = ReturnType<typeof prepareCoach>
+type Failure = { code: string; status: number; retryable: boolean; wait?: number }
+type Result = { feedback: Feedback } | Failure
+export type Diagnostics = { attempts: number; retry?: string }
+
+function failure(code: string, status = 502, retryable = false): Failure {
+  return { code, status, retryable }
+}
+
+function outputOptions(model: string, shape: Plan['schema']) {
+  if (model !== 'openai/gpt-oss-20b' && model !== 'openai/gpt-oss-120b')
+    return { response_format: { type: 'json_object' } }
+  const schema = z.toJSONSchema(shape)
+  delete schema.$schema
+  return {
+    reasoning_effort: 'low',
+    include_reasoning: false,
+    response_format: {
+      type: 'json_schema',
+      json_schema: { name: 'hoop_lab_coach', strict: true, schema },
+    },
+  }
+}
+
+// No third-party text, HTTP bodies, exception messages or input values are
+// passed through to diagnostics. Respect explicit delays within our deadline.
+function serviceError(res: Response): Failure {
+  const status = res.status
+  const retryable = [408, 500, 502, 503, 504].includes(status)
+  const error = failure('provider_' + status, status === 429 ? 429 : 502, retryable)
+  const after = res.headers.get('Retry-After')
+  if (after && retryable) {
+    const ms = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now()
+    if (!Number.isNaN(ms)) error.wait = ms
+  }
+  void res.body?.cancel().catch(() => {})
+  return error
+}
+
+const envelope = z.object({
+  choices: z
+    .array(
+      z.object({
+        finish_reason: z.string().nullish(),
+        message: z.object({ content: z.string().nullish(), refusal: z.string().nullish() }),
+      }),
+    )
+    .min(1),
+})
+
+async function attempt(plan: Plan, key: string, body: string, signal: AbortSignal): Promise<Result> {
+  let res: Response
+  try {
+    res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      redirect: 'error',
+      signal,
+      body,
+    })
+  } catch {
+    return failure('network', 502, true)
+  }
+  if (!res.ok) return serviceError(res)
+
+  let raw: unknown
+  try {
+    raw = await res.json()
+  } catch {
+    return failure('invalid_envelope', 502, true)
+  }
+  const parsed = envelope.safeParse(raw)
+  if (!parsed.success) return failure('invalid_envelope', 502, true)
+  const { message, finish_reason } = parsed.data.choices[0]
+  if (message.refusal || finish_reason === 'content_filter') return failure('refusal')
+  if (finish_reason === 'length') return failure('truncated', 502, true)
+  if (!message.content?.trim()) return failure('empty_output', 502, true)
+  let answer: unknown
+  try {
+    answer = JSON.parse(message.content)
+  } catch {
+    return failure('invalid_json', 502, true)
+  }
+  const checked = plan.schema.safeParse(answer)
+  if (!checked.success) return failure('invalid_choice', 502, true)
+  return { feedback: plan.assemble(checked.data) }
+}
+
+const budget = 16_000
+
+export async function getAdvice(
+  env: Env,
+  model: string,
+  plan: Plan,
+  diag: Diagnostics,
+  client: AbortSignal,
+): Promise<Result> {
+  const body = JSON.stringify({
+    model,
+    max_completion_tokens: 1200,
+    ...outputOptions(model, plan.schema),
+    messages: [
+      { role: 'system', content: prompt },
+      { role: 'user', content: JSON.stringify(plan.context) },
+    ],
+  })
+  const deadline = Date.now() + budget
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  const timer = setTimeout(abort, budget)
+  client.addEventListener('abort', abort, { once: true })
+  const expired = () => client.aborted || controller.signal.aborted || Date.now() >= deadline
+  try {
+    while (true) {
+      if (expired()) return failure('deadline', 504)
+      try {
+        if (!(await env.TOTAL_LIMITER.limit({ key: 'coach' })).success) return failure('quota', 429)
+      } catch {
+        return failure('rate_check', 503)
+      }
+      if (expired()) return failure('deadline', 504)
+      diag.attempts++
+      const result = await attempt(plan, env.GROQ_API_KEY, body, controller.signal)
+      if (expired()) return failure('deadline', 504)
+      if ('feedback' in result || !result.retryable || diag.attempts >= 2) return result
+
+      // Reserve enough time to finish the second call within the original budget.
+      const delay = Math.max(result.wait ?? 0, 250 + Math.floor(Math.random() * 200))
+      if (Date.now() + delay + 3000 >= deadline) return result
+      diag.retry = result.code
+      await new Promise<void>((resolve) => setTimeout(resolve, delay))
+    }
+  } finally {
+    clearTimeout(timer)
+    client.removeEventListener('abort', abort)
+  }
+}

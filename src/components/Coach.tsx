@@ -20,6 +20,30 @@ export function packageStats(a: Analysis, prev?: Analysis) {
   }
   return { mode: a.mode, hand: a.hand, metrics, confidence: a.confidence, differences }
 }
+class CoachError extends Error {
+  constructor(response: Response) {
+    const code = response.headers.get('X-Coach-Error') ?? ''
+    const id = response.headers.get('X-Coach-Request-Id') ?? ''
+    const recognized =
+      /^(?:provider_\d{3}|network|invalid_envelope|invalid_json|invalid_choice|empty_output|truncated|refusal|deadline|missing_config|rate_check|quota|worker_failed|invalid_input)$/.test(
+        code,
+      )
+    const reference = [
+      String(response.status),
+      recognized ? code : '',
+      /^[a-f0-9]{8}$/.test(id) ? id : '',
+    ]
+      .filter(Boolean)
+      .join(' / ')
+    const reason =
+      response.status === 429
+        ? '利用上限に達しました。時間をおいてお試しください。'
+        : response.status === 504
+          ? 'AIの回答が時間内に届きませんでした。'
+          : 'AIの回答を取得できませんでした。'
+    super(reason + 'ローカルアドバイスを利用できます。（診断コード ' + reference + '）')
+  }
+}
 export async function requestAdvice(body: unknown, signal: AbortSignal, url = endpoint) {
   if (!url) throw new Error('API未設定')
   const result = await fetch(url + '/api/coach', {
@@ -31,7 +55,7 @@ export async function requestAdvice(body: unknown, signal: AbortSignal, url = en
     body: JSON.stringify(inputSchema.parse(body)),
     signal,
   })
-  if (!result.ok) throw Error(String(result.status))
+  if (!result.ok) throw new CoachError(result)
   return feedbackSchema.parse(await result.json())
 }
 function CalculatedResults({
@@ -232,10 +256,9 @@ function ExternalCoach({
     } catch (e) {
       if (ctl.current === controller)
         setError(
-          (String(e).includes('429')
-            ? '利用上限に達しました。'
-            : 'AIに接続できないか、回答を確認できませんでした。') +
-            'ローカルアドバイスをご利用ください。',
+          e instanceof CoachError
+            ? e.message
+            : 'AIに接続できないか、回答を確認できませんでした。ローカルアドバイスをご利用ください。',
         )
     } finally {
       clearTimeout(id)
@@ -273,6 +296,9 @@ function ExternalCoach({
           </p>
           <details>
             <summary>送信データを確認</summary>
+            <p>
+              一時的な通信障害や回答の形式エラーが起きたときは、CloudflareからGroqへ同じ内容で最大1回再試行します。
+            </p>
             <p>
               {modes[a.mode]}　{a.hand === 'right' ? '右' : '左'}利き　信頼度 {a.confidence}
             </p>

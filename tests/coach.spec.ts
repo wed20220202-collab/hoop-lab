@@ -17,7 +17,18 @@ test('外部AIは同意と送信操作が必要。上限時も端末内の助言
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
       if (req.method() === 'POST') {
         posts.push(req.postDataJSON())
-        return route.fulfill({ status: 429, headers, json: { error: 'local_advice' } })
+        if (posts.length === 1)
+          return route.fulfill({ status: 429, headers, json: { error: 'local_advice' } })
+        return route.fulfill({
+          status: 502,
+          headers: {
+            ...headers,
+            'Access-Control-Expose-Headers': 'X-Coach-Error, X-Coach-Request-Id',
+            'X-Coach-Error': 'provider_503',
+            'X-Coach-Request-Id': 'abcdef12',
+          },
+          json: { error: 'local_advice' },
+        })
       }
     }
     return url.origin === headers['Access-Control-Allow-Origin'] && req.method() === 'GET'
@@ -70,4 +81,10 @@ test('外部AIは同意と送信操作が必要。上限時も端末内の助言
     },
     differences: {},
   })
+  await send.click()
+  await expect(page.getByText(/診断コード 502 \/ provider_503 \/ abcdef12/)).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'ローカルアドバイス' })).toBeVisible()
+  await expect(send).toBeEnabled()
+  expect(await calculated.innerText()).toBe(before)
+  expect(posts).toHaveLength(2)
 })

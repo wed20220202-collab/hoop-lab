@@ -1,29 +1,7 @@
-import { prepareCoach, prompt } from './coaching'
+import { prepareCoach } from './coaching'
+import { getAdvice, type Diagnostics } from './groq'
 import { coachVersion } from '../../src/coachFacts'
 import { inputSchema, type Feedback } from '../../src/coachSchema'
-import { z } from 'zod'
-// Groq strict outputs supports a subset of JSON Schema. Keep all field constraints
-// in Zod, and send the object shape without versioned schema URLs or size hints.
-function outputOptions(model: string, shape: ReturnType<typeof prepareCoach>['schema']) {
-  if (model === 'openai/gpt-oss-20b' || model === 'openai/gpt-oss-120b') {
-    const schema = z.toJSONSchema(shape, {
-      override: ({ jsonSchema }) => {
-        delete jsonSchema.minLength
-        delete jsonSchema.maxLength
-      },
-    })
-    delete schema.$schema
-    return {
-      reasoning_effort: 'low',
-      include_reasoning: false,
-      response_format: {
-        type: 'json_schema',
-        json_schema: { name: 'hoop_lab_coach', strict: true, schema },
-      },
-    }
-  }
-  return { response_format: { type: 'json_object' } }
-}
 type Limiter = { limit: (x: { key: string }) => Promise<{ success: boolean }> }
 export type Env = {
   GROQ_API_KEY: string
@@ -74,17 +52,33 @@ export default {
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
     }
-    const fail = (status: number) => Response.json({ error: 'local_advice' }, { status, headers })
+
+    const requestId = crypto.randomUUID().slice(0, 8)
+    const diag: Diagnostics = { attempts: 0 }
+    const resultHeaders = (cache: 'hit' | 'miss', error?: string) => ({
+      ...headers,
+      'Access-Control-Expose-Headers':
+        'X-Coach-Request-Id, X-Coach-Attempts, X-Coach-Cache, X-Coach-Error, X-Coach-Retry',
+      'X-Coach-Request-Id': requestId,
+      'X-Coach-Attempts': String(diag.attempts),
+      'X-Coach-Cache': cache,
+      ...(diag.retry && { 'X-Coach-Retry': diag.retry }),
+      ...(error && { 'X-Coach-Error': error }),
+    })
+    const fail = (status: number, code = 'invalid_input') => {
+      if (status >= 500) console.warn('coach', { requestId, status, code, ...diag })
+      return Response.json({ error: 'local_advice' }, { status, headers: resultHeaders('miss', code) })
+    }
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers })
     if (req.method !== 'POST') return fail(405)
     if (req.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
       return fail(415)
-    if (!env.COACH_LIMITER || !env.TOTAL_LIMITER || !env.GROQ_API_KEY) return fail(503)
+    if (!env.COACH_LIMITER || !env.TOTAL_LIMITER || !env.GROQ_API_KEY) return fail(503, 'missing_config')
     try {
       const ip = req.headers.get('cf-connecting-ip') || 'local'
-      if (!(await env.COACH_LIMITER.limit({ key: ip })).success) return fail(429)
+      if (!(await env.COACH_LIMITER.limit({ key: ip })).success) return fail(429, 'quota')
     } catch {
-      return fail(503)
+      return fail(503, 'rate_check')
     }
     let raw: unknown
     try {
@@ -102,36 +96,16 @@ export default {
     const key = Array.from(new Uint8Array(hash)).join('.')
     for (const [k, v] of recent) if (v.until <= Date.now()) recent.delete(k)
     const cached = recent.get(key)
-    if (cached) return Response.json(cached.feedback, { headers })
-    const abort = new AbortController(),
-      timeout = setTimeout(() => abort.abort(), 16000)
+    if (cached) return Response.json(cached.feedback, { headers: resultHeaders('hit') })
     try {
-      if (!(await env.TOTAL_LIMITER.limit({ key: 'coach' })).success) return fail(429)
-      const plan = prepareCoach(input.data)
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + env.GROQ_API_KEY, 'Content-Type': 'application/json' },
-        signal: abort.signal,
-        body: JSON.stringify({
-          model,
-          max_completion_tokens: 1200,
-          ...outputOptions(model, plan.schema),
-          messages: [
-            { role: 'system', content: prompt },
-            { role: 'user', content: JSON.stringify(plan.context) },
-          ],
-        }),
-      })
-      if (!res.ok) return fail(res.status === 429 ? 429 : 502)
-      const output = (await res.json()) as { choices?: { message: { content: string } }[] }
-      const result = plan.assemble(JSON.parse(output.choices?.[0].message.content ?? 'null'))
+      const result = await getAdvice(env, model, prepareCoach(input.data), diag, req.signal)
+      if ('code' in result) return fail(result.status, result.code)
+      if (diag.retry) console.info('coach', { requestId, status: 200, ...diag })
       if (recent.size >= 64) recent.delete(recent.keys().next().value!)
-      recent.set(key, { feedback: result, until: Date.now() + 300000 })
-      return Response.json(result, { headers })
+      recent.set(key, { feedback: result.feedback, until: Date.now() + 300000 })
+      return Response.json(result.feedback, { headers: resultHeaders('miss') })
     } catch {
-      return fail(abort.signal.aborted ? 504 : 502)
-    } finally {
-      clearTimeout(timeout)
+      return fail(500, 'worker_failed')
     }
   },
 }

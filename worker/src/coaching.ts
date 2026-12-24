@@ -103,6 +103,7 @@ JSONでfocus, watch, purpose, practice, cueの5項目だけを返してくださ
 // Validate the two noun phrases independently of the practice cue. None of these
 // fields is used to construct the observation or recompute the athlete's data.
 function teachingLine(text: string, kind: 'phrase' | 'cue', fallback: string) {
+  if (!text || text.length > (kind === 'phrase' ? 100 : 180)) return fallback
   const clean = text.normalize('NFKC').trim().replace(/。$/, '')
   const s =
     kind === 'phrase'
@@ -251,12 +252,14 @@ export function prepareCoach(input: CoachInput) {
   // Make the explanation itself an independent model choice. The client can
   // still show it if a free-form review phrase is unsuitable for display.
   const explanations = topics.flatMap((t) => t.explanations)
+  // Keep both choices and the five-field structure strict. Check prose per
+  // field in teachingLine, so one empty or long string cannot lose a valid plan.
   const schema = z.strictObject({
     focus: z.enum(explanations),
-    watch: z.string().trim().min(1).max(100),
-    purpose: z.string().trim().min(1).max(100),
+    watch: z.string().trim(),
+    purpose: z.string().trim(),
     practice: z.enum(menu.map((d) => d.name)),
-    cue: z.string().trim().min(1).max(180),
+    cue: z.string().trim(),
   })
   // Give the model qualitative, independently classified facts. No measurements,
   // IDs, absolute directions or client-supplied text enter the LLM prompt.

@@ -166,7 +166,7 @@ describe('コーチの通信', () => {
     const config = { ...env, ALLOWED_ORIGINS: origin }
     expect((await run(body, 'http://localhost:5173', config)).status).toBe(403)
     expect((await run(body, origin, config)).status).toBe(502)
-    expect(upstream).toHaveBeenCalledTimes(1)
+    expect(upstream).toHaveBeenCalledTimes(2)
     const [url, options] = upstream.mock.calls[0]
     expect(url).toBe('https://api.groq.com/openai/v1/chat/completions')
     const payload = JSON.parse(String(options.body))
@@ -188,8 +188,9 @@ describe('コーチの通信', () => {
     expect(format.schema.properties).not.toHaveProperty('summary')
     expect(payload.include_reasoning).toBe(false)
     expect(options.body).not.toContain(env.GROQ_API_KEY)
+    upstream.mockClear()
     expect((await run(body, origin, { ...config, GROQ_MODEL: 'alternate' })).status).toBe(502)
-    const alternate = JSON.parse(String(upstream.mock.calls[1][1].body))
+    const alternate = JSON.parse(String(upstream.mock.calls[0][1].body))
     expect(alternate.response_format.type).toBe('json_object')
     expect(alternate.reasoning_effort).toBeUndefined()
   })

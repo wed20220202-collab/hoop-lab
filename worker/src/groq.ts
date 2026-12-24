@@ -59,7 +59,8 @@ async function attempt(plan: Plan, key: string, body: string, signal: AbortSigna
     res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-      redirect: 'error',
+      // Workers supports manual redirects. Treat 3xx as a non-retryable error.
+      redirect: 'manual',
       signal,
       body,
     })

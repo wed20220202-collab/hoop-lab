@@ -131,6 +131,17 @@ describe('ドリブルのAIコーチの一時障害', () => {
     expect(total).toHaveBeenCalledTimes(2)
   })
 
+  it('Workerの互換日付に対応したmanualでリダイレクトを追わず、再送しない', async () => {
+    const { upstream, send } = setup()
+    upstream.mockResolvedValueOnce(Response.redirect('https://other.example/test', 307))
+    const r = await send()
+    expect(upstream.mock.calls[0][1]?.redirect).toBe('manual')
+    expect(upstream).toHaveBeenCalledTimes(1)
+    expect(r.headers.get('X-Coach-Error')).toBe('provider_307')
+    expect(r.headers.has('Location')).toBe(false)
+    expect(await r.json()).toEqual({ error: 'local_advice' })
+  })
+
   it('再試行の前にも全体の利用上限を確認する', async () => {
     const { upstream, total, send } = setup()
     total.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ success: false })

@@ -14,7 +14,8 @@ const plan = prepareCoach(c)
 const answer = {
   focus: '前回との比較',
   practice: '守備の構え直し',
-  explanation: '構えた瞬間をそろえて比べると、動き始めの違いを見つけやすくなります。',
+  watch: '前回の構えと今回の構え',
+  purpose: '動き始めの違い',
   cue: '息を止めずに構えを作ってみよう。',
 }
 describe('コーチの判定とAIの役割分担', () => {
@@ -37,7 +38,18 @@ describe('コーチの判定とAIの役割分担', () => {
     const { summary, comparison } = coachFacts(c)
     expect(d.summary).toContain(summary)
     expect(d.summary).toContain(comparison)
-    expect(d.improvements[0]).toMatchObject({ reason: answer.explanation, action: answer.cue })
+    expect(d.improvements[0]).toMatchObject({
+      reason: '前回の構えと今回の構えを見比べると、動き始めの違いを確認しやすくなります。',
+      action: answer.cue,
+    })
+    const partial = plan.assemble({
+      ...answer,
+      watch: '体幹が8°前傾しています。',
+      purpose: '左右の膝の位置',
+    })
+    expect(partial.improvements[0].reason).toContain('左右の膝の位置')
+    expect(partial.improvements[0].reason).not.toContain('前傾')
+    expect(partial.improvements[0].action).toBe(answer.cue)
     expect(d.recommendedDrills[0].name).toBe(answer.practice)
     expect(
       plan.assemble({ ...answer, practice: '一歩スライドして静止' }).recommendedDrills[0].name,
@@ -53,7 +65,7 @@ describe('コーチの判定とAIの役割分担', () => {
     '重心が不安定なことが確認できます。',
     '膝を九十度にしてみよう。',
   ])('過去の誤りを解説や練習の文章に混ぜても表示しない　%s', (bad) => {
-    const d = plan.assemble({ ...answer, explanation: bad, cue: bad })
+    const d = plan.assemble({ ...answer, watch: bad, purpose: bad, cue: bad })
     expect(JSON.stringify(d)).not.toContain(bad)
     expect(d.summary).toContain('左右差0°')
     expect(d.summary).toContain('前回差')

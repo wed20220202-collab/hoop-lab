@@ -221,7 +221,8 @@ describe('コーチの通信', () => {
     const result = {
       focus: plan.context.topics[0],
       practice: plan.context.menus[0],
-      explanation: '構えた瞬間をそろえて比べると、動き始めの違いを見つけやすくなります。',
+      watch: '膝と肘の動き',
+      purpose: '動き始めの違い',
       cue: '楽に動ける速さで試してみよう。',
     }
     const stub = (o: unknown) =>

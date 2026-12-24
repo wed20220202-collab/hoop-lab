@@ -4,7 +4,7 @@ import { feedbackSchema, type CoachInput, type Feedback } from '../../src/coachS
 import { modes } from '../../src/features/pose/math'
 
 type Drill = Feedback['recommendedDrills'][number]
-type Topic = { label: string; reading: string; explanation: string; action: string }
+type Topic = { label: string; reading: string; watch: string; purpose: string; action: string }
 
 // The model can select a menu and write a short teaching point, but it cannot
 // set the measured observation, the number of repetitions or an angle target.
@@ -45,9 +45,12 @@ const menus: Record<CoachInput['mode'], Drill[]> = {
     ),
     drill(
       '守備の構え直し',
-      '楽に立った姿勢から、守備の構えを作って短く止まろう。両足で床を感じながら立ち直り、ゆっくり繰り返そう。',
+      '楽に立った姿勢から、守備の構えを作って短く止まろう。両足で床を感じながら立ち姿勢に戻り、ゆっくり繰り返そう。',
     ),
-    repeat,
+    drill(
+      '合図でストップ',
+      '守備の構えでその場でゆっくり足踏みしよう。自分で「ストップ」と声を出して止まり、再び動き出せる構えを探そう。',
+    ),
   ],
   dribble: [
     drill(
@@ -77,29 +80,33 @@ const menus: Record<CoachInput['mode'], Drill[]> = {
 export const prompt = `あなたは学生バスケットボール選手を指導する親しみやすいコーチです。初心者にも理解できる日本語を使います。
 プログラムの判定は確定済みで、本人に別途表示されます。あなたは結果の読み方の説明と軽い練習の提案だけを担当します。
 topicsから今回に合う注目点を一つ選び、focusにその名前を入れます。前回との比較があれば優先してください。
-explanationは「〜を見比べると、〜しやすくなります。」の形で、注目した結果をどう見返すと何が分かるかを具体的に説明します。
+結果の読み方を「【watch】を見比べると、【purpose】を確認しやすくなります。」という一文で説明します。watchには映像のどこを見るか、purposeには何が分かるかを書きます。両方とも短い名詞句のみ。例はwatch「構えた瞬間のつま先の向き」、purpose「動き出しやすい足の置き方」。同じことを繰り返さず、選手が試せる具体的な内容にします。
 practiceにはmenusから合う練習名を選び、cueにはその練習で意識することを短い一文で「〜してみよう。」のように提案します。
-explanationとcueは、方向や数値を含めずに日本語で各一文。角度、前回差、身体の状態の断定、結果の言い直し、点数、回数は書きません。未計測のことは判断できません。想像で動作を補わず、重心や安定性、成功や失敗も判定しません。否定や威圧、痛みやけがの診断、無理な反復は避けます。
-JSONでfocus, explanation, practice, cueの4項目だけを返してください。`
+数値、方向、状態の断定、結果の言い直し、点数、回数は書きません。未計測のことは判断できません。想像で動作を補わず、重心や安定性、成功や失敗も判定しません。否定や威圧、痛みやけがの診断、無理な反復は避けます。
+JSONでfocus, watch, purpose, practice, cueの5項目だけを返してください。`
 
-// Only allow explanations about how to review footage and future practice cues.
-// Each rejected line is replaced independently. No untrusted prose is used as data.
-function teachingLine(text: string, kind: 'explain' | 'cue', fallback: string) {
-  const s = text.normalize('NFKC').trim()
-  if (!/^[ぁ-んァ-ヶー一-龠々、]{8,85}。?$/u.test(s)) return fallback
-  if (/[〇零一二三四五六七八九十百千万度前後左右上下斜高低差点秒回率痛怪薬病傷治]/u.test(s))
-    return fallback
+// Validate the two noun phrases independently of the practice cue. None of these
+// fields is used to construct the observation or recompute the athlete's data.
+function teachingLine(text: string, kind: 'phrase' | 'cue', fallback: string) {
+  const s = text.normalize('NFKC').trim().replace(/。$/, '')
+  if (!/^[ぁ-んァ-ヶー一-龠々、]{3,80}$/u.test(s)) return fallback
+  const checked = s.replace(/左右の|前回の|今回の|角度|高さ|速度|リズムの違い|一緒に|一歩/g, '')
+  if (/[〇零一二三四五六七八九十百千万度前後左右斜秒率痛怪薬病傷治]/u.test(checked)) return fallback
   if (
-    /角|傾|偏|鉛直|垂直|水平|直立|伸び|曲が|不安|安定|重心|体重|荷重|バランス|揃っ|そろっ|同じだ|不足|過ぎ|すぎ|改善|悪|弱|強い|大き|小さ|増|減|必ず|確実|絶対|理想|危険|負担|成功|失敗|べき|無理|故障|診断/.test(
-      s,
+    /角|傾|偏|鉛直|垂直|水平|直立|伸びて|曲がっ|不安|安定|重心|体重|荷重|揃っ|そろっ|同じだ|不足|過ぎ|すぎ|改善|悪|弱|強い|大き|小さ|増|減|必ず|確実|絶対|理想|危険|負担|成功|失敗|べき|無理|故障|診断|よりも|すでに|高い|低い/.test(
+      checked,
     )
   )
     return fallback
-  const allowed =
-    kind === 'explain'
-      ? /(?:見|比べ|確認|映像|動画|記録|観察|撮|比較).*(?:できます|やすくなります|わかります|分かります|やすいです|役立ちます|見つかります)。?$/
-      : /(?:みよう|しよう|しようね|ましょう|確かめよう|比べよう|見よう|見返そう|意識しよう|探そう|てね)。?$/
-  return allowed.test(s) ? s : fallback
+  if (kind === 'phrase') {
+    if (s.length > 32 || /[、]|です|ます|している|だった|あるため|なので/.test(s)) return fallback
+    return /(?:[一-龠ーさきみりいびれえぎ]|タイミング|リズム|バランス|フォーム|ステップ|ところ)$/.test(s)
+      ? s
+      : fallback
+  }
+  return /(?:みよう|しよう|しようね|ましょう|確かめよう|比べよう|見よう|見返そう|探そう|てね)$/.test(s)
+    ? s + '。'
+    : fallback
 }
 
 export function prepareCoach(input: CoachInput) {
@@ -111,16 +118,16 @@ export function prepareCoach(input: CoachInput) {
     topics.push({
       label: '前回との比較',
       reading: '前回差（今回 − 前回）　' + comparison,
-      explanation:
-        '同じ動きの同じ瞬間を見比べると、毎回の変化と撮影タイミングの違いを区別しやすくなります。',
+      watch: '記録ごとの同じ動作の瞬間',
+      purpose: '構えの変化',
       action: '前回と同じ位置にカメラを置き、動きの同じ場面で止めてみよう。',
     })
   if (kneeGap !== undefined)
     topics.push({
       label: '膝の見え方',
       reading: '膝の投影角の左右差は' + kneeGap + '°です。',
-      explanation:
-        '正面で見える膝の開きは足の向きでも変わります。曲げ方を確かめたいときは横からも見てみよう。',
+      watch: '構えたときの膝と足先の位置',
+      purpose: '動きやすい足幅',
       action: '構えた瞬間で止めて、足の向きと膝の位置を見比べよう。',
     })
   if (m.trunk !== undefined || m.shoulder !== undefined)
@@ -130,29 +137,31 @@ export function prepareCoach(input: CoachInput) {
         .filter((r) => r.key === 'trunk' || r.key === 'shoulder')
         .map((r) => r.label + ' ' + r.value + r.unit)
         .join('、'),
-      explanation:
-        'カメラの傾きでも線の見え方は変わります。床や壁の線を目印にすると映像を比べやすくなります。',
+      watch: '床や壁の線と骨格の線',
+      purpose: 'カメラの向きによる見え方の違い',
       action: '同じ場所から撮影して、構えた瞬間の線を見返してみよう。',
     })
   if (m.timing !== undefined)
     topics.push({
       label: '動きのタイミング',
       reading: '腕と膝の伸展速度のピークの時間差（腕 − 膝） ' + m.timing + ' ms',
-      explanation: '沈み込んでから腕を送り出すまでをゆっくり再生すると、動きのつながりが見えます。',
+      watch: '膝と腕が伸び始める瞬間',
+      purpose: '動きのつながり',
       action: '速度を落として再生し、力を入れるタイミングを自分の感覚と比べよう。',
     })
   if (!topics.length || m.elbow !== undefined || m.knee !== undefined)
     topics.push({
       label: 'フォームの確認',
       reading: facts.summary,
-      explanation:
-        'カメラからの見え方は撮影位置で変わります。同じ位置からの映像で比べると動作の違いを追いやすくなります。',
+      watch: '同じ位置から撮った映像',
+      purpose: '動き始めの姿勢の違い',
       action: '動きの中で確認したい場面を決め、そこで映像を止めてみよう。',
     })
   const menu = menus[input.mode]
   const schema = z.strictObject({
     focus: z.enum(topics.map((t) => t.label)),
-    explanation: z.string().trim().min(1).max(180),
+    watch: z.string().trim().min(1).max(100),
+    purpose: z.string().trim().min(1).max(100),
     practice: z.enum(menu.map((d) => d.name)),
     cue: z.string().trim().min(1).max(180),
   })
@@ -183,6 +192,8 @@ export function prepareCoach(input: CoachInput) {
     const topic = topics.find((t) => t.label === answer.focus)!
     const practice = menu.find((d) => d.name === answer.practice)!
     const observation = topic.reading
+    const watch = teachingLine(answer.watch, 'phrase', topic.watch)
+    const purpose = teachingLine(answer.purpose, 'phrase', topic.purpose)
     const summary = facts.summary + (comparison ? ' 前回差（今回 − 前回）　' + comparison + '。' : '')
     return feedbackSchema.parse({
       summary,
@@ -197,7 +208,7 @@ export function prepareCoach(input: CoachInput) {
         {
           bodyPart: topic.label,
           observation,
-          reason: teachingLine(answer.explanation, 'explain', topic.explanation),
+          reason: watch + 'を見比べると、' + purpose + 'を確認しやすくなります。',
           action: teachingLine(answer.cue, 'cue', topic.action),
           priority: 1,
         },

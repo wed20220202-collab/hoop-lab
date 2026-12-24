@@ -1,15 +1,17 @@
 {
- "$schema":"../node_modules/wrangler/config-schema.json",
- "name":"hoop-lab-coach",
- "main":"src/index.ts",
- "compatibility_date":"2026-05-01",
- "observability":{"enabled":false},
- "vars":{
-   "GROQ_MODEL":"openai/gpt-oss-20b",
-   "ALLOWED_ORIGINS":"http://localhost:5173,http://127.0.0.1:5173"
- },
- "ratelimits":[
-   {"name":"COACH_LIMITER","namespace_id":"1001","simple":{"limit":3,"period":60}},
-   {"name":"TOTAL_LIMITER","namespace_id":"1002","simple":{"limit":8,"period":60}}
- ]
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "hoop-lab-coach",
+  "main": "src/index.ts",
+  "workers_dev": true,
+  "preview_urls": false,
+  "compatibility_date": "2026-05-01",
+  "observability": { "enabled": false },
+  "vars": {
+    "GROQ_MODEL": "openai/gpt-oss-20b",
+    "ALLOWED_ORIGINS": "https://wed20220202-collab.github.io",
+  },
+  "ratelimits": [
+    { "name": "COACH_LIMITER", "namespace_id": "1510057096", "simple": { "limit": 3, "period": 60 } },
+    { "name": "TOTAL_LIMITER", "namespace_id": "1510057097", "simple": { "limit": 8, "period": 60 } },
+  ],
 }

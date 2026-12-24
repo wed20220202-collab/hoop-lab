@@ -156,6 +156,57 @@ describe('コーチの通信', () => {
     expect(r.status).toBe(status === 429 ? 429 : 502)
     expect(await r.text()).toBe('{"error":"local_advice"}')
   })
+  it('公開版の送信形式を限定し、JSONでない回答を破棄', async () => {
+    const upstream = vi.fn(async (_url: string, _options: RequestInit) =>
+      Response.json({ choices: [{ message: { content: 'invalid JSON' } }] }),
+    )
+    vi.stubGlobal('fetch', upstream)
+    const origin = 'https://wed20220202-collab.github.io'
+    const config = { ...env, ALLOWED_ORIGINS: origin }
+    expect((await run(body, 'http://localhost:5173', config)).status).toBe(403)
+    expect((await run(body, origin, config)).status).toBe(502)
+    expect(upstream).toHaveBeenCalledTimes(1)
+    const [url, options] = upstream.mock.calls[0]
+    expect(url).toBe('https://api.groq.com/openai/v1/chat/completions')
+    const payload = JSON.parse(String(options.body))
+    expect(JSON.parse(payload.messages[1].content)).toEqual(body)
+    expect(payload.messages).toHaveLength(2)
+    expect(payload.response_format.type).toBe('json_schema')
+    const format = payload.response_format.json_schema
+    expect(format.strict).toBe(true)
+    expect(format.schema.additionalProperties).toBe(false)
+    expect(format.schema.required).toEqual(Object.keys(format.schema.properties))
+    expect(format.schema.properties.improvements.items.additionalProperties).toBe(false)
+    expect(payload.include_reasoning).toBe(false)
+    expect(options.body).not.toContain(env.GROQ_API_KEY)
+    expect((await run(body, origin, { ...config, GROQ_MODEL: 'alternate' })).status).toBe(502)
+    const alternate = JSON.parse(String(upstream.mock.calls[1][1].body))
+    expect(alternate.response_format.type).toBe('json_object')
+    expect(alternate.reasoning_effort).toBeUndefined()
+  })
+  it('Groqの応答待ちが16秒を超えたら中止し、504を返す', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let start!: () => void
+      const started = new Promise<void>((resolve) => {
+        start = resolve
+      })
+      vi.stubGlobal(
+        'fetch',
+        (_url: string, options: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            options.signal?.addEventListener('abort', () => reject(new Error('timeout')))
+            start()
+          }),
+      )
+      const request = run({ ...body, confidence: 0.86 })
+      await started
+      await vi.advanceTimersByTimeAsync(16001)
+      expect((await request).status).toBe(504)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('出力の型を検証して許可Originにだけ回答', async () => {
     const result = {
       summary: '数値',

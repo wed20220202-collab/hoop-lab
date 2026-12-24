@@ -6,7 +6,7 @@
 
 1. [Groqの公式ガイド](https://console.groq.com/docs/quickstart)と[モデル情報](https://console.groq.com/docs/model/openai/gpt-oss-20b)を確認します。実装時点でモデルID `openai/gpt-oss-20b` を確認しました。アカウントごとの利用可否は管理画面で確認します。
 2. [Groq Console](https://console.groq.com/keys) で専用のAPIキーを作成します。共有PCではキーを保存しないでください。
-3. Cloudflareにサインインし、Workers Freeで運用できることを確認します。`worker/wrangler.jsonc` の `ALLOWED_ORIGINS` を、例として `https://YOUR_NAME.github.io` に変更します。パス、末尾スラッシュ、ワイルドカードは不要です。複数の場合はカンマで区切ります。不要な開発用オリジンは公開時に外します。
+3. Cloudflareにサインインし、Workers Freeで運用できることを確認します。`worker/wrangler.jsonc` の `ALLOWED_ORIGINS` は公開元 `https://wed20220202-collab.github.io` に限定しています。別のサイトに設置するときはパスと末尾スラッシュを除いた公開元に変更してください。開発時は `npm run worker` がlocalhostと127.0.0.1の5173番を一時的に指定します。
 4. アプリのルートで次を実行します。初回はSecretがないため、Workerは503で応答します。最後のコマンドで表示される入力プロンプトにキーを貼ります。[WorkersのSecretの公式手順](https://developers.cloudflare.com/workers/configuration/secrets/)
 
 ```sh
@@ -27,7 +27,7 @@ npx wrangler secret put GROQ_API_KEY --config worker/wrangler.jsonc
 ## 送信・検証と利用枠
 
 - `POST /api/coach` は許可したOriginとJSONのみ受け付けます。最大4,096バイトで、Content-Lengthのないリクエストも読み取り時に制限します。URLクエリと未知の入力キーを拒否します。
-- Zodで検査したモード・利き手・計測値・差分・信頼度のみWorkerの固定プロンプトに渡します。自由文、識別子、画像、座標を受け取るフィールドはありません。Groqの[JSON Objectモード](https://console.groq.com/docs/structured-outputs)を使用し、構造・文字数・件数・改善候補の優先度をWorkerとブラウザで再検証します。
+- Zodで検査したモード・利き手・計測値・差分・信頼度のみWorkerの固定プロンプトに渡します。自由文、識別子、画像、座標を受け取るフィールドはありません。GPT-OSS 20Bと120BにはGroqの[厳密なJSONスキーマ出力](https://console.groq.com/docs/structured-outputs)を指定します。それ以外のモデルではJSON Objectモードを使います。構造・文字数・件数・改善候補の優先度をWorkerとブラウザで再検証します。
 - 同一入力に対する回答は端末にキャッシュします。Workerは同一インスタンス内で、モデル・許可元・検証済み入力のハッシュと回答を最大64件、再利用期限5分で扱います。永続DBを使いません。Workerは16秒、クライアントは約19.5秒で待機を中止します。上流の認証エラー・429・異常なJSON・タイムアウトでは端末内の助言が残ります。自動再試行はしません。
 - Origin制限は認証ではありません。[Cloudflareのレート制限](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)を別に使用し、接続元IPごとに毎分3回、拠点全体の上流リクエストは毎分8回に設定しました。IPは制限判定にのみ使います。学校の共有回線では複数人で枠を使います。制限は拠点ごとの概算で、世界全体の厳密な上限にはなりません。一般公開で悪用が続く場合は、Workerを無効化するか、学校の認証やTurnstileを追加してください。これらは同梱していません。
 - 無料枠内で運営するには、[Groqの利用制限](https://console.groq.com/docs/rate-limits)と[Cloudflareの契約](https://developers.cloudflare.com/workers/platform/pricing/)を確認し、無料プランを維持します。アプリ側には有料枠の購入・自動課金・別モデルへの切り替え処理がありません。有料アカウントの費用はプロバイダー側で管理してください。

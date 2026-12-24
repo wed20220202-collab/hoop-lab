@@ -10,7 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "e2e": "playwright test",
-    "worker": "wrangler dev --config worker/wrangler.jsonc",
+    "worker": "wrangler dev --local --config worker/wrangler.jsonc --var ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173",
     "deploy:worker": "wrangler deploy --config worker/wrangler.jsonc"
   },
   "dependencies": {

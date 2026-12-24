@@ -1,4 +1,28 @@
 import { feedbackSchema, inputSchema, type Feedback } from '../../src/coachSchema'
+import { z } from 'zod'
+// Groq strict outputs supports a subset of JSON Schema. Keep all field constraints
+// in Zod, and send the object shape without versioned schema URLs or size hints.
+const schema = z.toJSONSchema(feedbackSchema, {
+  override: ({ jsonSchema }) => {
+    for (const field of ['minLength', 'maxLength', 'minimum', 'maximum', 'maxItems']) {
+      delete jsonSchema[field]
+    }
+  },
+})
+delete schema.$schema
+function outputOptions(model: string) {
+  if (model === 'openai/gpt-oss-20b' || model === 'openai/gpt-oss-120b') {
+    return {
+      reasoning_effort: 'low',
+      include_reasoning: false,
+      response_format: {
+        type: 'json_schema',
+        json_schema: { name: 'hoop_lab_coach', strict: true, schema },
+      },
+    }
+  }
+  return { response_format: { type: 'json_object' } }
+}
 type Limiter = { limit: (x: { key: string }) => Promise<{ success: boolean }> }
 export type Env = {
   GROQ_API_KEY: string
@@ -99,7 +123,7 @@ export default {
         body: JSON.stringify({
           model,
           max_completion_tokens: 2500,
-          response_format: { type: 'json_object' },
+          ...outputOptions(model),
           messages: [
             { role: 'system', content: prompt },
             { role: 'user', content: JSON.stringify(input.data) },

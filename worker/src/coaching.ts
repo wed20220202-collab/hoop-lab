@@ -5,6 +5,7 @@ import { modes } from '../../src/features/pose/math'
 
 type Drill = Feedback['recommendedDrills'][number]
 type Topic = {
+  timing?: boolean
   label: string
   reading: string
   explanations: [string, string]
@@ -33,6 +34,11 @@ const shadow = drill(
 const form = drill(
   'フォローの確認',
   'ボールを持たずにシュートの動きをして、手を送り出したところで短く止まろう。腕の形を映像で見返そう。',
+)
+const rhythm = drill(
+  '腕と膝のリズムを撮り比べる',
+  '真横にカメラを固定して、ボールなしで普段どおりのシュート動作をなぞろう。映像をゆっくり再生して、膝と腕を伸ばすタイミングを見比べよう。',
+  '2回',
 )
 const menus: Record<CoachInput['mode'], Drill[]> = {
   shot: [shadow, form, repeat],
@@ -90,6 +96,7 @@ topicsには今回の測定項目に対応した解説の候補があります�
 結果の読み方を「【watch】を見比べると、【purpose】を確認しやすくなります。」という一文で説明します。watchには映像のどこを見るか、purposeには何が分かるかを書きます。両方とも短い名詞句のみ。例はwatch「構えた瞬間のつま先の向き」、purpose「動き出しやすい足の置き方」。同じことを繰り返さず、選手が試せる具体的な内容にします。
 watchとpurposeは「確認」「把握」のような動作で終わらず、「位置」「向き」「変化」「違い」など観察できる対象で終わります。
 practiceにはmenusから合う練習名を選び、cueには練習中に観察することを「〜に注目してみよう。」のように提案します。左右をそろえる、特定の姿勢に直すといった指示はしません。
+腕と膝の時間差は、同じ側の腕と膝を伸ばす速さが最大になる時刻の差です。この話題ではwatchとcueに「腕」と「膝」を含め、左右の比較や動き始めの順番には触れません。
 数値、方向、状態の断定、結果の言い直し、点数、回数は書きません。未計測のことは判断できません。想像で動作を補わず、重心や安定性、成功や失敗も判定しません。否定や威圧、痛みやけがの診断、無理な反復は避けます。
 JSONでfocus, watch, purpose, practice, cueの5項目だけを返してください。`
 
@@ -165,9 +172,12 @@ export function prepareCoach(input: CoachInput) {
   const facts = coachFacts(input)
   const { rows, comparison, kneeGap } = facts
   const m = input.metrics
+  const shotTiming = (input.mode === 'shot' || input.mode === 'free') && m.timing !== undefined
+  const hasTimingChange = shotTiming && input.differences.timing !== undefined
   const topics: Topic[] = []
   if (comparison)
     topics.push({
+      timing: hasTimingChange,
       label: '前回との比較',
       reading: '前回差（今回 − 前回）　' + comparison,
       explanations: comparisonReadings(input) ?? [
@@ -177,8 +187,8 @@ export function prepareCoach(input: CoachInput) {
           : '前回差は同じ項目を時間をおいて比べた値です。今回の姿勢そのものは「今回」の欄で確認できます。',
         '前回差のプラスは値が増えたこと、マイナスは減ったことを表します。上達したかどうかは、符号だけでは決まりません。',
       ],
-      watch: m.timing !== undefined ? '腕と膝が伸びる場面' : '前回と今回の同じ場面',
-      purpose: m.timing !== undefined ? '動きのつながり' : '構えの変化',
+      watch: hasTimingChange ? '腕と膝が伸びる場面' : '前回と今回の同じ場面',
+      purpose: hasTimingChange ? '動きのつながり' : '構えの変化',
       action: '前回と同じ位置にカメラを置き、動きの同じ場面で止めてみよう。',
     })
   if (kneeGap !== undefined)
@@ -214,13 +224,14 @@ export function prepareCoach(input: CoachInput) {
     })
   if (m.timing !== undefined)
     topics.push({
+      timing: true,
       label: '動きのタイミング',
       explanations: [
         '伸ばす速さが最大になった瞬間を比べています。腕や膝が伸びきる瞬間とは区別しましょう。',
         '時間差は腕と膝の動きの順番を知る手がかりです。ボールが手を離れた時刻までは分かりません。',
       ],
       reading: '腕と膝の伸展速度のピークの時間差（腕 − 膝） ' + m.timing + ' ms',
-      watch: '膝と腕が伸び始める瞬間',
+      watch: '膝と腕を伸ばす速さが最大になる瞬間',
       purpose: '動きのつながり',
       action: '速度を落として再生し、力を入れるタイミングを自分の感覚と比べよう。',
     })
@@ -236,7 +247,7 @@ export function prepareCoach(input: CoachInput) {
       purpose: '動き始めの姿勢の違い',
       action: '動きの中で確認したい場面を決め、そこで映像を止めてみよう。',
     })
-  const menu = menus[input.mode]
+  const menu = menus[input.mode].map((item) => (shotTiming && item === repeat ? rhythm : item))
   // Make the explanation itself an independent model choice. The client can
   // still show it if a free-form review phrase is unsuitable for display.
   const explanations = topics.flatMap((t) => t.explanations)
@@ -274,8 +285,24 @@ export function prepareCoach(input: CoachInput) {
     const topic = topics.find((t) => t.explanations.includes(answer.focus))!
     const practice = menu.find((d) => d.name === answer.practice)!
     const observation = topic.reading
-    const watch = teachingLine(answer.watch, 'phrase', topic.watch)
-    const purpose = teachingLine(answer.purpose, 'phrase', topic.purpose)
+    // A side view tracks arm vs knee on the same side, never left vs right.
+    // Guard each generated fragment, even if another fragment was valid.
+    const relevant = (s: string, needBoth = false) => {
+      if (kneeGap === undefined && /左右/.test(s)) return ''
+      if (!topic.timing) return s
+      if (
+        /左右|両足|両腕|始め|伸びき|伸び切|開始|先に|先行|遅れ|早い|速い|同時|利き手|足先|肩|手首/.test(
+          s,
+        )
+      )
+        return ''
+      return !needBoth || (s.includes('腕') && s.includes('膝')) ? s : ''
+    }
+    const watch = teachingLine(relevant(answer.watch, true), 'phrase', topic.watch)
+    const purpose = teachingLine(relevant(answer.purpose), 'phrase', topic.purpose)
+    const fallback = topic.timing
+      ? '映像をゆっくり再生し、腕と膝がそれぞれ最も速く伸びる場面を見比べてみよう。'
+      : topic.action
     const reason =
       watch === purpose
         ? watch + 'を見比べるときは、カメラの位置と映像を止めるタイミングを同じにしてみよう。'
@@ -295,7 +322,7 @@ export function prepareCoach(input: CoachInput) {
           bodyPart: topic.label,
           observation,
           reason: answer.focus + reason,
-          action: teachingLine(answer.cue, 'cue', topic.action),
+          action: teachingLine(relevant(answer.cue, true), 'cue', fallback),
           priority: 1,
         },
       ],

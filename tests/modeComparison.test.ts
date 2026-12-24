@@ -85,6 +85,26 @@ describe('種目別の前回差とAIの説明', () => {
       expect(prepareCoach(input).context.topics[0]).toContain('時間差')
     },
   )
+  it.each(['shot', 'free'] as const)('%s　腕と膝の先後を左右の時間差と取り違えない', (mode) => {
+    const a = video(mode, 2, { elbow: 90, knee: 118, timing: 120 }, true)
+    const b = video(mode, 1, { elbow: 94, knee: 126, timing: -30 }, true)
+    const plan = prepareCoach(inputSchema.parse(packageStats(a, b)))
+    for (const focus of plan.context.topics.filter((line) => /時間差|伸ばす速さ/.test(line))) {
+      const answer = {
+        focus,
+        practice: plan.context.menus[0],
+        watch: '左右の動き',
+        purpose: '左右のリズムの違い',
+        cue: '左右の動きのタイミングに注目してみよう。',
+      }
+      const point = plan.assemble(answer).improvements[0]
+      expect(point.reason + point.action).not.toMatch(/左右/)
+      expect(point.action).toMatch(/腕と膝|膝と腕/)
+      const cue = '腕と膝の時間差に注目してみよう。'
+      expect(plan.assemble({ ...answer, cue }).improvements[0].action).toBe(cue)
+    }
+    expect(plan.context.menus).not.toContain('同じ場面の撮り比べ')
+  })
   it('ドリブルで手首と腰が同じ高さのとき上下を断定しない', () => {
     const a = video('dribble', 2, { elbow: 103, wristHeight: 0 }, false)
     expect(guidance(a, false).advice).toContain('左手首は画面上で腰と同じ高さ')

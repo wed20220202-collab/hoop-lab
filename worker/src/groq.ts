@@ -12,7 +12,7 @@ function failure(code: string, status = 502, retryable = false): Failure {
   return { code, status, retryable }
 }
 
-function outputOptions(model: string, shape: Plan['schema']) {
+function outputOptions(model: string, shape: z.ZodObject) {
   if (model !== 'openai/gpt-oss-20b' && model !== 'openai/gpt-oss-120b')
     return { response_format: { type: 'json_object' } }
   const schema = z.toJSONSchema(shape)
@@ -25,6 +25,45 @@ function outputOptions(model: string, shape: Plan['schema']) {
       json_schema: { name: 'hoop_lab_coach', strict: true, schema },
     },
   }
+}
+
+// A long Japanese explanation copied with even one punctuation change is
+// outside its enum. On a format failure ask for two closed choices only.
+// Neither the rejected generation nor any measurements are forwarded.
+function choiceRetry(plan: Plan, model: string) {
+  const choices = (items: string[]) =>
+    Object.fromEntries(items.map((item, i) => [String.fromCharCode(65 + i), item]))
+  const topics = choices(plan.context.topics)
+  const menus = choices(plan.context.menus)
+  const schema = z.strictObject({
+    focus: z.enum(Object.keys(topics)),
+    practice: z.enum(Object.keys(menus)),
+  })
+  const body = JSON.stringify({
+    model,
+    max_completion_tokens: 1200,
+    ...outputOptions(model, schema),
+    messages: [
+      {
+        role: 'system',
+        content:
+          'バスケットボールの指導者として、判定済みの所見に合う解説をtopicsから、練習をmenusから一つずつ選んでください。changesがあれば前回差を説明する候補を優先します。JSONのfocusには解説の英字キー、practiceには練習の英字キーだけを入れてください。',
+      },
+      { role: 'user', content: JSON.stringify({ ...plan.context, topics, menus }) },
+    ],
+  })
+  function expand(answer: unknown) {
+    const result = schema.safeParse(answer)
+    if (!result.success) return
+    return {
+      focus: topics[result.data.focus],
+      practice: menus[result.data.practice],
+      watch: '',
+      purpose: '',
+      cue: '',
+    }
+  }
+  return { body, expand }
 }
 
 // Groq can also return 400 *after* generation, when the model's output
@@ -89,7 +128,13 @@ const envelope = z.object({
     .min(1),
 })
 
-async function attempt(plan: Plan, key: string, body: string, signal: AbortSignal): Promise<Result> {
+async function attempt(
+  plan: Plan,
+  key: string,
+  body: string,
+  signal: AbortSignal,
+  retry?: ReturnType<typeof choiceRetry>,
+): Promise<Result> {
   let res: Response
   try {
     res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -123,7 +168,7 @@ async function attempt(plan: Plan, key: string, body: string, signal: AbortSigna
   } catch {
     return failure('invalid_json', 502, true)
   }
-  const checked = plan.schema.safeParse(answer)
+  const checked = plan.schema.safeParse(retry ? retry.expand(answer) : answer)
   if (!checked.success) return failure('invalid_choice', 502, true)
   return { feedback: plan.assemble(checked.data) }
 }
@@ -146,7 +191,8 @@ export async function getAdvice(
       { role: 'user', content: JSON.stringify(plan.context) },
     ],
   }
-  let body = JSON.stringify(request)
+  const body = JSON.stringify(request)
+  let retry: ReturnType<typeof choiceRetry> | undefined
   const deadline = Date.now() + budget
   const controller = new AbortController()
   const abort = () => controller.abort()
@@ -163,7 +209,7 @@ export async function getAdvice(
       }
       if (expired()) return failure('deadline', 504)
       diag.attempts++
-      const result = await attempt(plan, env.GROQ_API_KEY, body, controller.signal)
+      const result = await attempt(plan, env.GROQ_API_KEY, retry?.body ?? body, controller.signal, retry)
       if (expired()) return failure('deadline', 504)
       if ('feedback' in result || !result.retryable || diag.attempts >= 2) return result
 
@@ -171,11 +217,12 @@ export async function getAdvice(
       const delay = Math.max(result.wait ?? 0, 250 + Math.floor(Math.random() * 200))
       if (Date.now() + delay + 3000 >= deadline) return result
       diag.retry = result.code
-      if (result.code === 'provider_400') {
-        // Keep the same model, input and local strict validator. Avoid
-        // repeating a provider-side schema failure on the second try.
-        body = JSON.stringify({ ...request, response_format: { type: 'json_object' } })
-      }
+      if (
+        ['provider_400', 'invalid_choice', 'invalid_json', 'truncated', 'empty_output'].includes(
+          result.code,
+        )
+      )
+        retry = choiceRetry(plan, model)
       await new Promise<void>((resolve) => setTimeout(resolve, delay))
     }
   } finally {

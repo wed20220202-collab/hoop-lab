@@ -12,6 +12,7 @@ const input = inputSchema.parse({
   differences: { elbow: 5, leftKnee: -4, rightKnee: 8, trunk: -3, shoulder: -1 },
 })
 const { context } = prepareCoach(input)
+const compact = { focus: 'A', practice: 'A' }
 const answer = {
   focus: context.topics[0],
   practice: context.menus[0],
@@ -102,7 +103,7 @@ describe('AIコーチの上流400の分類', () => {
       const { upstream, total, send } = setup(shot)
       upstream
         .mockResolvedValueOnce(generationError(code))
-        .mockResolvedValueOnce(reply(JSON.stringify(valid)))
+        .mockResolvedValueOnce(reply(JSON.stringify(compact)))
       const result = await send()
       expect(result.status).toBe(200)
       expect(result.headers.get('X-Coach-Retry')).toBe('provider_400')
@@ -111,7 +112,19 @@ describe('AIコーチの上流400の分類', () => {
       expect(total).toHaveBeenCalledTimes(2)
       const [first, second] = upstream.mock.calls.map(([, options]) => JSON.parse(String(options?.body)))
       expect(first.response_format.type).toBe('json_schema')
-      expect(second).toEqual({ ...first, response_format: { type: 'json_object' } })
+      expect(second.model).toBe(first.model)
+      expect(second.response_format.type).toBe('json_schema')
+      const shape = second.response_format.json_schema
+      expect(shape.strict).toBe(true)
+      expect(shape.schema.required).toEqual(['focus', 'practice'])
+      expect(shape.schema.additionalProperties).toBe(false)
+      const retry = JSON.parse(second.messages[1].content)
+      expect(shape.schema.properties.focus.enum).toEqual(Object.keys(retry.topics))
+      expect(shape.schema.properties.practice.enum).toEqual(Object.keys(retry.menus))
+      expect(retry.topics.A).toBe(valid.focus)
+      expect(retry.menus.A).toBe(valid.practice)
+      expect(retry.changes).toEqual(choices.changes)
+      expect(retry.findings).toEqual(choices.findings)
       expect(JSON.stringify(second)).not.toContain('private-upstream-body')
       const feedback = feedbackSchema.parse(await result.json())
       expect(feedback.summary).toContain('右肘 90°')
@@ -124,6 +137,8 @@ describe('AIコーチの上流400の分類', () => {
   )
 
   it.each([
+    ['候補にない英字', () => reply(JSON.stringify({ ...compact, focus: 'Z' })), 'invalid_choice'],
+    ['余分な欄', () => reply(JSON.stringify({ ...compact, cue: '不明' })), 'invalid_choice'],
     [
       '出力形式を変えても候補外の回答は拒否',
       () => reply(JSON.stringify({ ...valid, focus: '不明' })),
@@ -170,6 +185,29 @@ describe('AIコーチの上流400の分類', () => {
   })
 })
 
+it('ジャンプで生成エラー後に英字から解説と練習を復元し、前回差を変更しない', async () => {
+  const jump = inputSchema.parse({
+    mode: 'jump',
+    hand: 'right',
+    confidence: 0.99,
+    metrics: { leftKnee: 139.8, rightKnee: 178.9, trunk: 0.7, shoulder: 1.4 },
+    differences: { leftKnee: 15.4, rightKnee: 11.4, trunk: -0.4, shoulder: -2.6 },
+  })
+  const { upstream, send } = setup(jump)
+  upstream
+    .mockResolvedValueOnce(generationError('json_validate_failed'))
+    .mockResolvedValueOnce(reply(JSON.stringify({ focus: 'B', practice: 'B' })))
+  const response = await send()
+  expect(response.status).toBe(200)
+  const feedback = feedbackSchema.parse(await response.json())
+  const { context: options } = prepareCoach(jump)
+  expect(feedback.summary).toContain('左膝（投影） +15.4°')
+  expect(feedback.summary).toContain('体幹と鉛直の差 -0.4°')
+  expect(feedback.improvements[0].reason).toContain(options.topics[1])
+  expect(feedback.recommendedDrills[0].name).toBe(options.menus[1])
+  expect(upstream).toHaveBeenCalledTimes(2)
+})
+
 describe('ドリブルのAIコーチの一時障害', () => {
   it.each([
     ['HTTP 502', async () => error(502)],
@@ -184,7 +222,8 @@ describe('ドリブルのAIコーチの一時障害', () => {
     ['必須項目の欠落', async () => reply(JSON.stringify({ focus: answer.focus }))],
   ] as const)('%s の後に1回だけ再試行し、正しい回答だけを保存', async (_, fail) => {
     const { upstream, total, send } = setup()
-    upstream.mockImplementationOnce(fail).mockResolvedValueOnce(reply(JSON.stringify(answer)))
+    const recovery = ['壊れたJSON', '必須項目の欠落'].includes(_) ? compact : answer
+    upstream.mockImplementationOnce(fail).mockResolvedValueOnce(reply(JSON.stringify(recovery)))
     const res = await send()
     expect(res.status).toBe(200)
     expect(res.headers.get('X-Coach-Attempts')).toBe('2')

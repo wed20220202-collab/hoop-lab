@@ -37,6 +37,28 @@ function video(
   }
 }
 describe('種目別の前回差とAIの説明', () => {
+  it.each(['defense', 'dribble', 'jump'] as const)(
+    '%s　左右差ゼロで膝に違いがあると示唆しない',
+    (mode) => {
+      const a = video(mode, 2, { leftKnee: 161, rightKnee: 161, trunk: 0, shoulder: 0 }, false)
+      const b = video(mode, 1, { leftKnee: 157, rightKnee: 169, trunk: 0, shoulder: 7.2 }, false)
+      const plan = prepareCoach(inputSchema.parse(packageStats(a, b)))
+      for (const focus of plan.context.topics) {
+        for (const [watch, purpose, cue] of [
+          ['左右の膝角度の違い', '左右の膝の違い', '左右の膝角度の違いに注目してみよう。'],
+          ['両膝の位置', '角度の違い', '両膝の開きの差を確認してみよう。'],
+          ['左右の膝の角度', '左右のずれ', '左右の膝のずれに注目してみよう。'],
+        ]) {
+          const point = plan.assemble({ focus, practice: plan.context.menus[0], watch, purpose, cue })
+            .improvements[0]
+          expect(point.observation).toContain('膝の左右差は前回12°、今回0°です。')
+          expect(point.reason).not.toContain(watch + 'を見比べると、' + purpose)
+          expect(point.action).not.toBe(cue)
+          expect(point.action).toContain('同じ角度')
+        }
+      }
+    },
+  )
   it.each(['defense', 'jump'] as const)('%s　シュート用の腕と膝の着眼点を混ぜない', (mode) => {
     const a = video(mode, 2, { leftKnee: 149.4, rightKnee: 163.2, trunk: 13.7, shoulder: 1 }, false)
     const b = video(mode, 1, { leftKnee: 161.7, rightKnee: 149, trunk: 7.4, shoulder: 6 }, false)

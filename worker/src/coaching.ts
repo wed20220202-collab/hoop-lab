@@ -334,12 +334,18 @@ export function prepareCoach(input: CoachInput) {
       : topic.reading === changeText || combined.length > 380
         ? changeText
         : combined
+    // Read watch and purpose together. An apparent asymmetry can be implied
+    // across two phrases, even if neither fragment asserts it on its own.
+    const impliesAsymmetry = (text: string) =>
+      kneeGap === 0 &&
+      /左右|左膝|右膝|両脚|両足|膝|ひざ/.test(text) &&
+      /違|差|異な|ずれ|ズレ|ばらつき|不均等/.test(text)
+    const equalCue = '画面上で両膝が同じ角度に見える場面を止めて、足先の向きも見返してみよう。'
     // A side view tracks arm vs knee on the same side, never left vs right.
     // Guard each generated fragment, even if another fragment was valid.
     const relevant = (s: string, needBoth = false) => {
       if (kneeGap === undefined && /左右/.test(s)) return ''
       if (m.timing === 0 && /順番|先に|先行|遅れ|早い|速い|先後|時間差の違い/.test(s)) return ''
-      if (kneeGap === 0 && /左右の違い|左右の差|左右差のある/.test(s)) return ''
       if ((input.mode === 'defense' || input.mode === 'jump') && /肘|手首|腕|シュート/.test(s)) return ''
       if (shotTiming && /始め|始ま|終わ|終え|終了|伸ばしき|伸ばし切|伸びき|伸び切|開始/.test(s))
         return ''
@@ -357,8 +363,9 @@ export function prepareCoach(input: CoachInput) {
     const fallback = topic.timing
       ? '映像をゆっくり再生し、腕と膝がそれぞれ最も速く伸びる場面を見比べてみよう。'
       : topic.action
-    const reason =
-      watch === purpose
+    const reason = impliesAsymmetry(watch + purpose)
+      ? '今回は画面上で両膝が同じ角度に見えます。足先の向きも一緒に確認してみましょう。'
+      : watch === purpose
         ? watch + 'を見比べるときは、カメラの位置と映像を止めるタイミングを同じにしてみよう。'
         : watch + 'を見比べると、' + purpose + 'を確認しやすくなります。'
     const summary = facts.summary + (comparison ? ' 前回差（今回 − 前回）　' + comparison + '。' : '')
@@ -376,7 +383,9 @@ export function prepareCoach(input: CoachInput) {
           bodyPart: topic.label,
           observation,
           reason: answer.focus + reason,
-          action: teachingLine(relevant(answer.cue, true), 'cue', fallback),
+          action: impliesAsymmetry(answer.cue)
+            ? equalCue
+            : teachingLine(relevant(answer.cue, true), 'cue', fallback),
           priority: 1,
         },
       ],

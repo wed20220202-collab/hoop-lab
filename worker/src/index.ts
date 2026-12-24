@@ -40,7 +40,12 @@ const prompt = `あなたは学生バスケットボール選手を指導する�
 改善方法は具体的で実践しやすく、無理なトレーニングや過度な反復を勧めないでください。
 痛みやけがを診断しません。痛みがあれば中止し大人に相談するよう伝えます。
 映像上の2次元角度です。成功・失敗やボールの軌道とリリース時刻は判断できません。理想角度を断定しません。
-shot=シュート、free=フリースロー、dribble=ドリブル、defense=守備、jump=ジャンプ。肘elbowと膝kneeは利き手側、trunkは鉛直から、shoulderは水平からの傾き。setupは構え、extensionは肘伸展量、spreadはその標準偏差。単位は度。ただしtimingは腕と膝の最大伸展速度の時間差（腕−膝、ms）、holdはフォロー維持推定秒。confidenceは検出信頼度で技術点ではありません。differencesは今回−前回、ある場合のみ変化を説明。
+shot=シュート、free=フリースロー、dribble=ドリブル、defense=守備、jump=ジャンプ。
+角度に触れる場合は、以下の基準を守り、数値と単位を添えてください。
+・trunk は「体幹の軸と鉛直の差」。0°なら体幹はまっすぐ立っています。
+・shoulder は「両肩を結ぶ線と水平の差」。0°なら左右の肩は同じ高さです。
+この2つは基準が違うので別々の文で説明します。傾きの方向、重心の位置、動きの安定性をこれらの角度だけで断定しません。
+elbowとkneeは利き手側の肘と膝、leftKneeとrightKneeは正面から見た左右の膝です。関節角度は180°に近いほど伸びています。setupは構え、extensionは肘伸展量、spreadはその標準偏差。単位は度。ただしtimingは腕と膝の最大伸展速度の時間差（腕−膝、ms）、holdはフォロー維持推定秒。confidenceは検出信頼度で技術点ではありません。differencesは今回−前回、ある場合のみ変化を説明。
 観察・良い点・最大3件の優先順位付きの確認候補・軽い練習・次の目標を簡潔に、推測と測定値を分け、次のJSONのみ返してください。各配列は0〜3件、priorityは1〜3の整数です。
 {"summary":"","strengths":[],"improvements":[{"bodyPart":"","observation":"","reason":"","action":"","priority":1}],"recommendedDrills":[{"name":"","description":"","repetitions":"","duration":""}],"nextGoal":"","encouragement":""}`
 async function readBounded(r: Request) {

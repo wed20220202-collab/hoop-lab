@@ -1,0 +1,135 @@
+import 'fake-indexeddb/auto'
+import { describe, expect, it } from 'vitest'
+import type { Analysis } from '../src/database'
+import { inputSchema } from '../src/coachSchema'
+import { coachFacts } from '../src/coachFacts'
+import { packageStats } from '../src/components/Coach'
+import { guidance } from '../src/features/pose/guidance'
+import { localChanges, previousAnalysis, referencePoint } from '../src/features/pose/comparison'
+import { prepareCoach } from '../worker/src/coaching'
+
+function video(
+  mode: Analysis['mode'],
+  at: number,
+  metrics: Analysis['metrics'],
+  dip: boolean,
+): Analysis {
+  return {
+    id: mode + at,
+    at,
+    mode,
+    hand: mode === 'free' || mode === 'dribble' ? 'left' : 'right',
+    direction: mode === 'dribble' ? 'front' : 'side',
+    metrics,
+    confidence: 0.95,
+    advice: '',
+    detail: {
+      kind: 'video',
+      width: 640,
+      height: 960,
+      frames: [],
+      total: 10,
+      start: 0,
+      end: 1,
+      focus: 0.2,
+      phases: dip ? [{ label: '沈み込み', t: 0.2 }] : [],
+    },
+  }
+}
+describe('種目別の前回差とAIの説明', () => {
+  it.each(['shot', 'free', 'jump'] as const)(
+    '%s　任意のコマや異なる撮影条件を除外し直近の沈み込みを選ぶ',
+    (mode) => {
+      const current = video(mode, 10, { knee: 110 }, true)
+      const before = video(mode, 5, { knee: 107 }, true)
+      const wrongPhase = video(mode, 9, { knee: 105 }, false)
+      const history: Analysis[] = [
+        video(mode, 2, { knee: 112 }, true),
+        current,
+        wrongPhase,
+        video(mode, 11, { knee: 114 }, true),
+        before,
+        video(mode, 10, { knee: 95 }, true),
+        {
+          ...before,
+          id: 'wrongHand',
+          at: 8,
+          hand: before.hand === 'left' ? 'right' : 'left',
+        },
+      ]
+      expect(referencePoint(current)).toBe('沈み込み')
+      expect(referencePoint(wrongPhase)).toBe('動画の代表コマ')
+      expect(previousAnalysis(current, history)).toBe(before)
+      expect(previousAnalysis(current, history.reverse())).toBe(before)
+      expect(packageStats(current, wrongPhase).differences).toEqual({})
+      expect(packageStats(current, previousAnalysis(current, history)).differences).toEqual({ knee: 3 })
+      expect(previousAnalysis(before, [current, wrongPhase])).toBeUndefined()
+    },
+  )
+  it.each([
+    { mode: 'shot', now: 120, old: -30, delta: 150, earlier: '膝', hand: '右' },
+    { mode: 'free', now: -60, old: 20, delta: -80, earlier: '腕', hand: '左' },
+    { mode: 'free', now: -30, old: -80, delta: 50, earlier: '腕', hand: '左' },
+  ] as const)(
+    '$mode　腕と膝のピーク順と前回差の符号を区別　$old → $now ms',
+    ({ mode, now, old, delta, earlier, hand }) => {
+      const a = video(mode, 2, { elbow: 90, knee: 118, timing: now, hold: 0.4 }, true)
+      const b = video(mode, 1, { elbow: 94, knee: 126, timing: old, hold: 0.28 }, true)
+      const input = inputSchema.parse(packageStats(a, b))
+      expect(input.differences).toEqual({ elbow: -4, knee: -8, timing: delta, hold: 0.12 })
+      const facts = coachFacts(input)
+      expect(facts.summary).toContain(earlier + 'の伸展速度のピークが' + Math.abs(now) + ' ms先')
+      expect(facts.summary).toContain(hand + '肘 90°')
+      expect(facts.comparison).toContain('腕と膝の時間差 ' + (delta > 0 ? '+' : '') + delta + ' ms')
+      expect(facts.comparison).toContain('+0.12 秒')
+      expect(prepareCoach(input).context.topics[0]).toContain('時間差')
+    },
+  )
+  it('ドリブルで手首と腰が同じ高さのとき上下を断定しない', () => {
+    const a = video('dribble', 2, { elbow: 103, wristHeight: 0 }, false)
+    expect(guidance(a, false).advice).toContain('左手首は画面上で腰と同じ高さ')
+    expect(guidance({ ...a, metrics: { wristHeight: -12 } }, false).advice).toContain('腰より下')
+    expect(guidance({ ...a, metrics: { wristHeight: 12 } }, false).advice).toContain('腰より上')
+  })
+  it('ドリブルの手首の位置、上下幅、腰の上下幅は端末内でポイント差として扱う', () => {
+    const a = video('dribble', 2, { elbow: 103, wristHeight: 0, wristRange: 48.5, hipRange: 15 }, false)
+    const b = video('dribble', 1, { elbow: 98, wristHeight: -12, wristRange: 54.3, hipRange: 18 }, false)
+    expect(localChanges(a, b).map((r) => [r.label, r.delta])).toEqual([
+      ['左手首と腰の高低差', 12],
+      ['左手首の上下幅', -5.8],
+      ['腰の上下幅', -3],
+    ])
+    const input = inputSchema.parse(packageStats(a, b))
+    expect(input.metrics).toEqual({ elbow: 103 })
+    expect(input.differences).toEqual({ elbow: 5 })
+    expect(prepareCoach(input).context.topics[0]).toContain('ドリブル')
+  })
+  it('ジャンプの時間と腰の上下幅を追加の外部送信なしで比較する', () => {
+    const a = video('jump', 2, { knee: 99, riseTime: 0.28, hipRange: 68.2 }, true)
+    const b = video('jump', 1, { knee: 107, riseTime: 0.33, hipRange: 62.7 }, true)
+    expect(localChanges(a, b).map((r) => r.delta)).toEqual([5.5, -0.05])
+    expect(localChanges(a, { ...b, at: 3 })).toEqual([])
+    expect(localChanges(a, video('jump', 1, { riseTime: 0.5 }, false))).toEqual([])
+    const input = inputSchema.parse(packageStats(a, b))
+    expect(input.metrics).toEqual({ knee: 99 })
+    expect(input.differences).toEqual({ knee: -8 })
+    expect(prepareCoach(input).context.topics[0]).toContain('ジャンプ')
+  })
+  it.each(['shot', 'free', 'dribble', 'jump'] as const)(
+    '%s　計測できないボール情報・滞空時間を解説に追加できない',
+    (mode) => {
+      const a = video(mode, 2, { knee: 115 }, true)
+      const plan = prepareCoach(inputSchema.parse(packageStats(a)))
+      const d = plan.assemble({
+        focus: plan.context.topics[0],
+        practice: plan.context.menus[0],
+        watch: 'ボールの軌道',
+        purpose: '滞空時間の違い',
+        cue: 'リリースの時刻を確認してみよう。',
+      })
+      const point = d.improvements[0]
+      expect(point.reason).not.toMatch(/ボールの軌道|滞空時間の違い/)
+      expect(point.action).not.toContain('リリース')
+    },
+  )
+})

@@ -352,10 +352,18 @@ export function analyze(input: Omit<PoseDetail, 'focus' | 'phases'>, opt: Option
       extra = { ...extra, ...result.extra }
     }
     if (opt.mode === 'jump' && seq.every((q) => q.hip && q.ankle)) {
-      const top = seq.reduce((a, b) => (a.hip!.y < b.hip!.y ? a : b))
+      // A plateau starts on the first frame at peak hip height.
+      const top = seq.reduce((a, b) => (a.hip!.y <= b.hip!.y ? a : b))
       const before = seq.slice(0, seq.indexOf(top))
       if (before.length >= 2) {
-        const low = before.reduce((a, b) => (a.hip!.y > b.hip!.y ? a : b))
+        // Track the ascent ending at this peak. Do not pair its apex with a
+        // deeper dip from an earlier jump in a multi-attempt clip.
+        let low = before[before.length - 1]
+        for (let i = before.length - 2; i >= 0; i--) {
+          const candidate = before[i]
+          if (low.hip!.y - candidate.hip!.y > scale * 0.12) break
+          if (candidate.hip!.y > low.hip!.y) low = candidate
+        }
         if (low.hip!.y - top.hip!.y > scale * 0.12) {
           phases.push({ label: '沈み込み', t: low.t }, { label: '腰の最高点', t: top.t })
           extra.riseTime = round(top.t - low.t, 2)

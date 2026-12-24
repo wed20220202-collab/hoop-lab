@@ -110,7 +110,11 @@ function teachingLine(text: string, kind: 'phrase' | 'cue', fallback: string) {
     )
   )
     return fallback
-  if (/揃|そろ|くっつ|矯正|正し|寄せ|近づけ|バランス|把握|合わせて|縮め|なくす|なくそ/.test(s))
+  if (
+    /揃|そろ|くっつ|矯正|正し|寄せ|近づけ|バランス|把握|合わせて|縮め|なくす|なくそ|ボール|リング|軌道|回転|リリース|命中|飛距離|跳躍高|ジャンプの高さ|滞空|衝撃|着地の強さ|得点|点数|筋力|負荷|床反力/.test(
+      s,
+    )
+  )
     return fallback
   if (kind === 'phrase') {
     if (s.length > 32 || /[、を]|です|ます|している|だった|あるため|なので|確認/.test(s)) return fallback
@@ -126,6 +130,37 @@ function teachingLine(text: string, kind: 'phrase' | 'cue', fallback: string) {
     : fallback
 }
 
+// Comparisons need a mode-specific explanation. Only offer interpretations
+// supported by the measurements actually shared with the Worker.
+function comparisonReadings(input: CoachInput): Topic['explanations'] | undefined {
+  const { mode, differences: d } = input
+  if ((mode === 'shot' || mode === 'free') && d.timing !== undefined)
+    return [
+      '腕と膝の時間差は、伸ばす速さが最大になった順番を表します。どちらが先かは「今回」の欄の符号で読み取ります。',
+      '時間差の前回差には、腕と膝の順番の変化も反映されます。動きがどれだけ同時に近いかを比べるときは、各回の時間差の絶対値を見ます。',
+    ]
+  if (mode === 'free' && d.elbow !== undefined)
+    return [
+      'フリースローでは、映像を止める瞬間によって肘の角度が変わります。前回と同じ動作の場面を選ぶと比べやすくなります。',
+      '肘の前回差は、肘の開きが前回からどれだけ変わったかを示します。フリースローの成否はこの数値だけでは分かりません。',
+    ]
+  if (mode === 'shot' && d.elbow !== undefined)
+    return [
+      '肘の角度は画像に映った肩と肘と手首から求めています。前回と同じ方向から撮ると、シュート動作の違いを見つけやすくなります。',
+      '肘の角度の前回差と、シュート動作中に肘が伸びた量は別の値です。前回差は別々の記録を比べます。',
+    ]
+  if (mode === 'dribble' && d.elbow !== undefined)
+    return [
+      'ドリブル中の肘の角度は手を押し下げるときと戻すときで変わります。前回と同じ場面で比べましょう。',
+      '肘の前回差は腕の開きの変化です。肘の角度からボールの高さや床に触れた瞬間を判断することはできません。',
+    ]
+  if (mode === 'jump' && d.knee !== undefined)
+    return [
+      'ジャンプの膝の角度は、腰と膝と足首を結んだ線で測ります。前回と同じ場面で比べても、角度から跳躍高は分かりません。',
+      '膝の前回差は、画像上での膝の開きの変化を表します。跳んだ高さや着地の衝撃の変化を示す値ではありません。',
+    ]
+}
+
 export function prepareCoach(input: CoachInput) {
   const facts = coachFacts(input)
   const { rows, comparison, kneeGap } = facts
@@ -135,15 +170,15 @@ export function prepareCoach(input: CoachInput) {
     topics.push({
       label: '前回との比較',
       reading: '前回差（今回 − 前回）　' + comparison,
-      explanations: [
+      explanations: comparisonReadings(input) ?? [
         kneeGap !== undefined &&
         (input.differences.leftKnee !== undefined || input.differences.rightKnee !== undefined)
           ? '膝の左右差は今の両膝を比べた値です。前回差では、同じ膝が前回からどれだけ変わったかを見ます。'
           : '前回差は同じ項目を時間をおいて比べた値です。今回の姿勢そのものは「今回」の欄で確認できます。',
         '前回差のプラスは値が増えたこと、マイナスは減ったことを表します。上達したかどうかは、符号だけでは決まりません。',
       ],
-      watch: '前回と今回の同じ場面',
-      purpose: '構えの変化',
+      watch: m.timing !== undefined ? '腕と膝が伸びる場面' : '前回と今回の同じ場面',
+      purpose: m.timing !== undefined ? '動きのつながり' : '構えの変化',
       action: '前回と同じ位置にカメラを置き、動きの同じ場面で止めてみよう。',
     })
   if (kneeGap !== undefined)

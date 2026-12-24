@@ -14,6 +14,7 @@ import {
 import { award, fmtDate, type Analysis } from '../../database'
 import { Coach } from '../../components/Coach'
 import { difference, guidance } from './guidance'
+import { previousAnalysis, sameReference } from './comparison'
 import { draw } from './overlay'
 import {
   clamp,
@@ -205,10 +206,12 @@ export default function Results({ analysis: a, history, compare, media, flipped,
     (item) =>
       item.id !== a.id && item.mode === a.mode && item.direction === a.direction && item.hand === a.hand,
   )
-  const candidates = available.filter((item) => item.at <= a.at)
+  const candidates = available.filter((item) => item.at < a.at)
+  const prior = previousAnalysis(a, candidates)
   const [otherId, setOtherId] = useState(compare)
   const previous =
     available.find((item) => item.id === otherId) ??
+    prior ??
     candidates.find((item) => item.detail?.kind === d?.kind) ??
     candidates[0] ??
     available[0]
@@ -228,7 +231,7 @@ export default function Results({ analysis: a, history, compare, media, flipped,
   const metrics = Object.entries(a.metrics)
   const baseline = previous?.metrics
   const current = selected === prompt.key ? prompt.cue : metricInfo(selected, a.hand).label
-  const points = candidates.filter((x) => x.detail?.kind === d?.kind).slice(0, 4)
+  const points = candidates.filter((x) => sameReference(a, x)).slice(0, 4)
   const reproducibility = [a, ...points].map((item) => item.metrics.extension).filter(Number.isFinite)
   useEffect(() => {
     if (comparing) void award('compare')
@@ -236,15 +239,18 @@ export default function Results({ analysis: a, history, compare, media, flipped,
   function select(key: string) {
     setSelected(key)
     setZoom(selected === key ? !zoom : true)
-    const phase = key.startsWith('setup')
-      ? 'セット'
-      : key === 'hold'
-        ? 'フォロースルー'
-        : key === 'extension'
-          ? 'リリース推定'
-          : key === 'timing'
-            ? '伸び上がり'
-            : ''
+    const phase =
+      key === 'riseTime'
+        ? '腰の最高点'
+        : key.startsWith('setup')
+          ? 'セット'
+          : key === 'hold'
+            ? 'フォロースルー'
+            : key === 'extension'
+              ? 'リリース推定'
+              : key === 'timing'
+                ? '伸び上がり'
+                : ''
     if (view === 'raw') setView('skeleton')
     if (d) player.setTime(d.phases.find((p) => p.label === phase)?.t ?? d.focus)
     stage.current?.scrollIntoView({ block: 'nearest' })
@@ -376,7 +382,10 @@ export default function Results({ analysis: a, history, compare, media, flipped,
                   </label>
                   {comparing && (
                     <p className="ps-small">
-                      {difference(a, previous)}
+                      {sameReference(a, previous)
+                        ? difference(a, previous)
+                        : '撮影の種類または動作の時点が異なるため、前回差の計算には使いません。'}
+                      {previous.id !== prior?.id && '手動比較とコーチの前回差は別です。'}
                       {view === 'ghost'
                         ? '青の破線が比較対象です。腰を基準に揃えます。'
                         : view === 'split' && video && previous.detail?.kind === 'video'
@@ -401,7 +410,7 @@ export default function Results({ analysis: a, history, compare, media, flipped,
               <Lightbulb size={20} />
               <h2>ローカルアドバイス</h2>
             </div>
-            <p>{a.advice}</p>
+            <p>{prompt.advice}</p>
             <div className="ps-next">
               <b>次の練習で</b>
               <p>{prompt.next}</p>
@@ -413,7 +422,7 @@ export default function Results({ analysis: a, history, compare, media, flipped,
               </p>
             )}
           </section>
-          <Coach analysis={a} previous={previous} />
+          <Coach analysis={a} previous={prior} />
         </div>
         <section className="card stack ps-readings">
           <div className="ps-between">

@@ -96,12 +96,14 @@ export function guidance({ mode, hand, direction, metrics: m }: Reading, video: 
         advice:
           (m.wristRange != null
             ? side + '手首の上下幅は体幹長の ' + m.wristRange + '%。'
-            : side +
-              '手首は腰より' +
-              (m.wristHeight >= 0 ? '上' : '下') +
-              'に体幹長の ' +
-              Math.abs(m.wristHeight) +
-              '% です。') + 'その場でゆっくりドリブルしながら、腰と手首の高さに注目しよう。',
+            : m.wristHeight === 0
+              ? side + '手首は画面上で腰と同じ高さです。'
+              : side +
+                '手首は腰より' +
+                (m.wristHeight > 0 ? '上' : '下') +
+                'に体幹長の ' +
+                Math.abs(m.wristHeight) +
+                '% です。') + 'その場でゆっくりドリブルしながら、腰と手首の高さに注目しよう。',
         next: '同じ撮影位置で速さを変えて、手首の軌跡と姿勢の変化を比べよう。ボールの高さは推定していません。',
       }
     return {

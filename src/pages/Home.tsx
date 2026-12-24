@@ -25,6 +25,7 @@ import { Count, HistoryChart, Level, useStats } from '../components/Stats'
 import { drills } from '../features/training/data'
 import { goals } from '../components/Registration'
 import { modes, metricInfo } from '../features/pose/math'
+import { guidance } from '../features/pose/guidance'
 const tips = [
   'ゴールに近い側の足で踏み切るなど、レイアップには複数のステップがあります。左右の違いを観察してみよう。',
   'パスの前に味方の胸だけでなく、ディフェンスの手の位置も見てみよう。',
@@ -163,7 +164,7 @@ export default function Home({ profile }: { profile: Profile }) {
               </div>
               <p>
                 {ai?.feedback.nextGoal ??
-                  latest?.advice ??
+                  (latest ? guidance(latest, latest.detail?.kind === 'video').advice : undefined) ??
                   'シュートは利き手側の真横から撮ってみよう。肘と膝が見えるよう、頭から足先まで画面に入れてください。'}
               </p>
             </div>

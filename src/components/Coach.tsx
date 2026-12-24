@@ -5,7 +5,8 @@ import { Calculator, MessagesSquare, ShieldCheck } from 'lucide-react'
 import { allowedMetrics, feedbackSchema, inputSchema, type Feedback } from '../coachSchema'
 import { coachFacts, coachKey, metricDelta, signed } from '../coachFacts'
 import { db, fmtDate, storageError, type Analysis } from '../database'
-import { metricInfo, modes } from '../features/pose/math'
+import { metricInfo, modes, round } from '../features/pose/math'
+import { localChanges, referencePoint, sameReference } from '../features/pose/comparison'
 import './coach.css'
 export const endpoint = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') || ''
 export function packageStats(a: Analysis, prev?: Analysis) {
@@ -14,15 +15,7 @@ export function packageStats(a: Analysis, prev?: Analysis) {
   for (const key of allowedMetrics) {
     if (!Number.isFinite(a.metrics[key])) continue
     metrics[key] = a.metrics[key]
-    if (
-      prev &&
-      prev.at < a.at &&
-      prev.direction === a.direction &&
-      prev.mode === a.mode &&
-      prev.hand === a.hand &&
-      prev.detail?.kind === a.detail?.kind &&
-      Number.isFinite(prev.metrics[key])
-    )
+    if (prev && prev.at < a.at && sameReference(a, prev) && Number.isFinite(prev.metrics[key]))
       differences[key] = metricDelta(a.metrics[key], prev.metrics[key])
   }
   return { mode: a.mode, hand: a.hand, metrics, confidence: a.confidence, differences }
@@ -43,12 +36,17 @@ export async function requestAdvice(body: unknown, signal: AbortSignal, url = en
 }
 function CalculatedResults({
   facts,
+  analysis,
   previous,
 }: {
   facts: ReturnType<typeof coachFacts>
+  analysis: Analysis
   previous?: Analysis | null
 }) {
-  const comparable = facts.rows.filter((r) => r.previous != null && r.delta != null)
+  const deviceOnly = localChanges(analysis, previous)
+  const comparable = [...facts.rows.filter((r) => r.previous != null && r.delta != null), ...deviceOnly]
+  const timing = facts.rows.find((r) => r.key === 'timing')
+  const point = referencePoint(analysis)
   return (
     <section className="card stack coach-facts">
       <div className="row justify-between">
@@ -58,7 +56,36 @@ function CalculatedResults({
         </h2>
         <span className="coach-source">端末で計算</span>
       </div>
+      {analysis.detail?.kind === 'video' && (
+        <small className="muted">
+          角度の基準時点　{point}（{round(analysis.detail.focus, 2)} 秒）
+        </small>
+      )}
       <p>{facts.summary}</p>
+      {timing && (
+        <small className="muted">
+          時間差は腕の伸展速度が最大になる時刻から、膝の時刻を引いた値です。プラスなら膝、マイナスなら腕が先です。
+        </small>
+      )}
+      {analysis.mode === 'jump' && Number.isFinite(analysis.metrics.riseTime) && (
+        <p>
+          沈み込みから腰が最高点に達するまで {analysis.metrics.riseTime}{' '}
+          秒です。滞空時間や跳躍高は判定できません。
+        </p>
+      )}
+      {analysis.mode === 'dribble' && Number.isFinite(analysis.metrics.wristHeight) && (
+        <p>
+          {analysis.hand === 'left' ? '左' : '右'}手首は
+          {analysis.metrics.wristHeight === 0
+            ? '腰と同じ高さです。'
+            : '腰より体幹長の' +
+              Math.abs(analysis.metrics.wristHeight) +
+              '%だけ' +
+              (analysis.metrics.wristHeight > 0 ? '上' : '下') +
+              'です。'}
+          ボールの高さは判定できません。
+        </p>
+      )}
       {facts.rows.some((r) => r.key === 'trunk' || r.key === 'shoulder') && (
         <small className="muted">
           体幹や肩の値は画面上の傾きの大きさです。どちらに傾いているかは判定しません。
@@ -67,7 +94,7 @@ function CalculatedResults({
       {previous && comparable.length > 0 && (
         <div className="coach-comparison">
           <h3>前回差（今回 − 前回）</h3>
-          <p className="muted">比較した記録　{fmtDate(previous.at)}</p>
+          <p className="muted">同じ条件の直近の記録　{fmtDate(previous.at)}</p>
           <table aria-label="前回と今回の計測値と差">
             <thead>
               <tr>
@@ -91,13 +118,20 @@ function CalculatedResults({
                   </td>
                   <td>
                     {signed(r.delta!)}
-                    {r.unit}
+                    {r.unit === '%' ? ' pt' : r.unit}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
           <p className="muted">＋は増加、−は減少を表します。良し悪しを示す点数ではありません。</p>
+          {deviceOnly.length > 0 && (
+            <p className="muted">
+              {deviceOnly.some((r) => r.unit === '%') &&
+                '％は体幹長に対する割合で、pt はその差（パーセントポイント）です。'}
+              {deviceOnly.map((r) => '「' + r.label + '」').join('、')}は端末内だけで比較します。
+            </p>
+          )}
         </div>
       )}
     </section>
@@ -152,7 +186,9 @@ export function Coach({ analysis: a, previous }: { analysis: Analysis; previous?
   const key = coachKey(input)
   return (
     <>
-      {checked.success && <CalculatedResults facts={coachFacts(checked.data)} previous={previous} />}
+      {checked.success && (
+        <CalculatedResults facts={coachFacts(checked.data)} analysis={a} previous={previous} />
+      )}
       <ExternalCoach key={key} cacheKey={key} analysis={a} input={input} valid={checked.success} />
     </>
   )

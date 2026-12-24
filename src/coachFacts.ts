@@ -3,7 +3,7 @@ import { metricDelta, metricInfo } from './features/pose/math'
 
 export { metricDelta }
 // Keep legacy feedback in backups, but never mix a previous interpretation with a new report.
-export const coachVersion = 'measured-v8:'
+export const coachVersion = 'measured-v9:'
 export const coachKey = (input: unknown) => coachVersion + JSON.stringify(input)
 export const signed = (value: number) => (value > 0 ? '+' : '') + value
 

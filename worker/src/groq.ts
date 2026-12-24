@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { prompt, type prepareCoach } from './coaching'
+import type { prepareCoach } from './coaching'
 import type { Feedback } from '../../src/coachSchema'
 import type { Env } from './index'
 
@@ -106,7 +106,7 @@ export async function getAdvice(
     max_completion_tokens: 1200,
     ...outputOptions(model, plan.schema),
     messages: [
-      { role: 'system', content: prompt },
+      { role: 'system', content: plan.prompt },
       { role: 'user', content: JSON.stringify(plan.context) },
     ],
   })

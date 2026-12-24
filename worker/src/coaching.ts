@@ -90,15 +90,22 @@ const menus: Record<CoachInput['mode'], Drill[]> = {
     repeat,
   ],
 }
-export const prompt = `あなたは学生バスケットボール選手を指導する親しみやすいコーチです。初心者にも理解できる日本語を使います。
+function coachPrompt(mode: CoachInput['mode'], timed: boolean) {
+  const instruction = timed
+    ? '時間差は同じ側の腕と膝の伸展速度が最大になる瞬間を比較します。この話題ではwatchとcueに「腕」と「膝」を含め、伸ばし始めや伸ばし終わり、左右の比較には触れません。'
+    : mode === 'jump' || mode === 'defense'
+      ? '膝や体幹など、実際に計測した箇所の見返し方を提案します。腕や肘、手首、シュートのタイミングには触れません。'
+      : '測定項目にある関節や姿勢の見返し方を提案します。計測していない動作のタイミングを推測しません。'
+  return `あなたは学生バスケットボール選手を指導する親しみやすいコーチです。初心者にも理解できる日本語を使います。
 プログラムの判定は確定済みで、本人に別途表示されます。あなたは結果の読み方の説明と軽い練習の提案だけを担当します。
 topicsには今回の測定項目に対応した解説の候補があります。findingsとchangesをもとに、最も役立つ解説を一つ選んでfocusにそのまま入れます。changesに項目があれば前回差を説明する候補を優先します。
 結果の読み方を「【watch】を見比べると、【purpose】を確認しやすくなります。」という一文で説明します。watchには映像のどこを見るか、purposeには何が分かるかを書きます。両方とも短い名詞句のみ。例はwatch「構えた瞬間のつま先の向き」、purpose「動き出しやすい足の置き方」。同じことを繰り返さず、選手が試せる具体的な内容にします。
 watchとpurposeは「確認」「把握」のような動作で終わらず、「位置」「向き」「変化」「違い」など観察できる対象で終わります。
 practiceにはmenusから合う練習名を選び、cueには練習中に観察することを「〜に注目してみよう。」のように提案します。左右をそろえる、特定の姿勢に直すといった指示はしません。
-腕と膝の時間差は、同じ側の腕と膝を伸ばす速さが最大になる時刻の差です。この話題ではwatchとcueに「腕」と「膝」を含め、左右の比較や動き始めの順番には触れません。
+${instruction}
 数値、方向、状態の断定、結果の言い直し、点数、回数は書きません。未計測のことは判断できません。想像で動作を補わず、重心や安定性、成功や失敗も判定しません。否定や威圧、痛みやけがの診断、無理な反復は避けます。
 JSONでfocus, watch, purpose, practice, cueの5項目だけを返してください。`
+}
 
 // Validate the two noun phrases independently of the practice cue. None of these
 // fields is used to construct the observation or recompute the athlete's data.
@@ -333,7 +340,9 @@ export function prepareCoach(input: CoachInput) {
       if (kneeGap === undefined && /左右/.test(s)) return ''
       if (m.timing === 0 && /順番|先に|先行|遅れ|早い|速い|先後|時間差の違い/.test(s)) return ''
       if (kneeGap === 0 && /左右の違い|左右の差|左右差のある/.test(s)) return ''
-      if ((input.mode === 'defense' || input.mode === 'jump') && /肘|手首|腕の角度/.test(s)) return ''
+      if ((input.mode === 'defense' || input.mode === 'jump') && /肘|手首|腕|シュート/.test(s)) return ''
+      if (shotTiming && /始め|始ま|終わ|終え|終了|伸ばしき|伸ばし切|伸びき|伸び切|開始/.test(s))
+        return ''
       if (!topic.timing) return s
       if (
         /左右|両足|両腕|始め|伸びき|伸び切|開始|先に|先行|遅れ|早い|速い|同時|利き手|足先|肩|手首/.test(
@@ -377,5 +386,5 @@ export function prepareCoach(input: CoachInput) {
       encouragement: '無理のないペースで、自分が動きやすい感覚を探していこう。',
     })
   }
-  return { schema, context, assemble }
+  return { schema, context, assemble, prompt: coachPrompt(input.mode, shotTiming) }
 }

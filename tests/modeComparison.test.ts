@@ -37,6 +37,22 @@ function video(
   }
 }
 describe('種目別の前回差とAIの説明', () => {
+  it.each(['defense', 'jump'] as const)('%s　シュート用の腕と膝の着眼点を混ぜない', (mode) => {
+    const a = video(mode, 2, { leftKnee: 149.4, rightKnee: 163.2, trunk: 13.7, shoulder: 1 }, false)
+    const b = video(mode, 1, { leftKnee: 161.7, rightKnee: 149, trunk: 7.4, shoulder: 6 }, false)
+    const plan = prepareCoach(inputSchema.parse(packageStats(a, b)))
+    for (const focus of plan.context.topics) {
+      const point = plan.assemble({
+        focus,
+        practice: plan.context.menus[0],
+        watch: '腕と膝の動き',
+        purpose: '腕の開きの変化',
+        cue: '腕と膝に注目してみよう。',
+      }).improvements[0]
+      expect(point.reason + point.action).not.toMatch(/腕|肘|手首/)
+      expect(point.observation).toContain('膝の左右差は前回12.7°、今回13.8°です。')
+    }
+  })
   it.each([
     ['shot', 110, -80, '前回は腕が80 ms先、今回は膝が110 ms先です。'],
     ['shot', -40, -150, '前回は腕が150 ms先、今回は腕が40 ms先です。'],
@@ -144,6 +160,8 @@ describe('種目別の前回差とAIの説明', () => {
       const point = plan.assemble(answer).improvements[0]
       expect(point.reason + point.action).not.toMatch(/左右/)
       expect(point.action).toMatch(/腕と膝|膝と腕/)
+      const end = plan.assemble({ ...answer, cue: '腕と膝の伸ばし終わりに注目してみよう。' })
+      expect(end.improvements[0].action).toContain('最も速く伸びる場面')
       const cue = '腕と膝の時間差に注目してみよう。'
       expect(plan.assemble({ ...answer, cue }).improvements[0].action).toBe(cue)
     }

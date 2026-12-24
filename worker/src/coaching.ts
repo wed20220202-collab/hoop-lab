@@ -4,7 +4,14 @@ import { feedbackSchema, type CoachInput, type Feedback } from '../../src/coachS
 import { modes } from '../../src/features/pose/math'
 
 type Drill = Feedback['recommendedDrills'][number]
-type Topic = { label: string; reading: string; watch: string; purpose: string; action: string }
+type Topic = {
+  label: string
+  reading: string
+  explanations: [string, string]
+  watch: string
+  purpose: string
+  action: string
+}
 
 // The model can select a menu and write a short teaching point, but it cannot
 // set the measured observation, the number of repetitions or an angle target.
@@ -79,7 +86,7 @@ const menus: Record<CoachInput['mode'], Drill[]> = {
 }
 export const prompt = `あなたは学生バスケットボール選手を指導する親しみやすいコーチです。初心者にも理解できる日本語を使います。
 プログラムの判定は確定済みで、本人に別途表示されます。あなたは結果の読み方の説明と軽い練習の提案だけを担当します。
-topicsから今回に合う注目点を一つ選び、focusにその名前を入れます。前回との比較があれば優先してください。
+topicsには今回の測定項目に対応した解説の候補があります。findingsとchangesをもとに、最も役立つ解説を一つ選んでfocusにそのまま入れます。changesに項目があれば前回差を説明する候補を優先します。
 結果の読み方を「【watch】を見比べると、【purpose】を確認しやすくなります。」という一文で説明します。watchには映像のどこを見るか、purposeには何が分かるかを書きます。両方とも短い名詞句のみ。例はwatch「構えた瞬間のつま先の向き」、purpose「動き出しやすい足の置き方」。同じことを繰り返さず、選手が試せる具体的な内容にします。
 watchとpurposeは「確認」「把握」のような動作で終わらず、「位置」「向き」「変化」「違い」など観察できる対象で終わります。
 practiceにはmenusから合う練習名を選び、cueには練習中に観察することを「〜に注目してみよう。」のように提案します。左右をそろえる、特定の姿勢に直すといった指示はしません。
@@ -128,6 +135,13 @@ export function prepareCoach(input: CoachInput) {
     topics.push({
       label: '前回との比較',
       reading: '前回差（今回 − 前回）　' + comparison,
+      explanations: [
+        kneeGap !== undefined &&
+        (input.differences.leftKnee !== undefined || input.differences.rightKnee !== undefined)
+          ? '膝の左右差は今の両膝を比べた値です。前回差では、同じ膝が前回からどれだけ変わったかを見ます。'
+          : '前回差は同じ項目を時間をおいて比べた値です。今回の姿勢そのものは「今回」の欄で確認できます。',
+        '前回差のプラスは値が増えたこと、マイナスは減ったことを表します。上達したかどうかは、符号だけでは決まりません。',
+      ],
       watch: '前回と今回の同じ場面',
       purpose: '構えの変化',
       action: '前回と同じ位置にカメラを置き、動きの同じ場面で止めてみよう。',
@@ -136,6 +150,12 @@ export function prepareCoach(input: CoachInput) {
     topics.push({
       label: '膝の見え方',
       reading: '膝の投影角の左右差は' + kneeGap + '°です。',
+      explanations: [
+        kneeGap === 0
+          ? '画面では両膝が同じ角度に見えます。足の向きによって見え方が変わるので、曲げ方は真横からも確認できます。'
+          : '正面から見た膝の角度は、足先の向きでも変わります。左右差だけで曲げ方の良し悪しは判断できません。',
+        '膝の投影角は、画像の中で腰と膝と足首を結んだ角度です。どちらの足が手前かは、この値からは分かりません。',
+      ],
       watch: '構えたときの膝と足先の位置',
       purpose: '動きやすい足幅',
       action: '構えた瞬間で止めて、足の向きと膝の位置を見比べよう。',
@@ -143,6 +163,12 @@ export function prepareCoach(input: CoachInput) {
   if (m.trunk !== undefined || m.shoulder !== undefined)
     topics.push({
       label: '姿勢の基準線',
+      explanations: [
+        m.shoulder !== undefined && m.trunk !== undefined
+          ? '体幹は縦の線、両肩は横の線が基準です。同じ数値でも、それぞれ別の線との開きを表します。'
+          : '基準線との開きは画像の中で測っています。カメラの傾きによっても数値は変わります。',
+        '線の傾きは大きさだけを記録しています。向きが知りたいときは骨格を元の映像に重ねて見てみましょう。',
+      ],
       reading: rows
         .filter((r) => r.key === 'trunk' || r.key === 'shoulder')
         .map((r) => r.label + ' ' + r.value + r.unit)
@@ -154,6 +180,10 @@ export function prepareCoach(input: CoachInput) {
   if (m.timing !== undefined)
     topics.push({
       label: '動きのタイミング',
+      explanations: [
+        '伸ばす速さが最大になった瞬間を比べています。腕や膝が伸びきる瞬間とは区別しましょう。',
+        '時間差は腕と膝の動きの順番を知る手がかりです。ボールが手を離れた時刻までは分かりません。',
+      ],
       reading: '腕と膝の伸展速度のピークの時間差（腕 − 膝） ' + m.timing + ' ms',
       watch: '膝と腕が伸び始める瞬間',
       purpose: '動きのつながり',
@@ -162,14 +192,21 @@ export function prepareCoach(input: CoachInput) {
   if (!topics.length || m.elbow !== undefined || m.knee !== undefined)
     topics.push({
       label: 'フォームの確認',
+      explanations: [
+        'カメラを置く位置によって関節の見え方も変わります。撮る位置を床に印しておくと比べやすくなります。',
+        '同じ動作でも、映像を止めた瞬間で結果は変わります。構えなど、比べる場面を先に決めておきましょう。',
+      ],
       reading: facts.summary,
       watch: '同じ位置から撮った映像',
       purpose: '動き始めの姿勢の違い',
       action: '動きの中で確認したい場面を決め、そこで映像を止めてみよう。',
     })
   const menu = menus[input.mode]
+  // Make the explanation itself an independent model choice. The client can
+  // still show it if a free-form review phrase is unsuitable for display.
+  const explanations = topics.flatMap((t) => t.explanations)
   const schema = z.strictObject({
-    focus: z.enum(topics.map((t) => t.label)),
+    focus: z.enum(explanations),
     watch: z.string().trim().min(1).max(100),
     purpose: z.string().trim().min(1).max(100),
     practice: z.enum(menu.map((d) => d.name)),
@@ -194,12 +231,12 @@ export function prepareCoach(input: CoachInput) {
     measured: rows.map((r) => r.label),
     findings,
     changes,
-    topics: topics.map((t) => t.label),
+    topics: explanations,
     menus: menu.map((d) => d.name),
   }
   function assemble(raw: unknown) {
     const answer = schema.parse(raw)
-    const topic = topics.find((t) => t.label === answer.focus)!
+    const topic = topics.find((t) => t.explanations.includes(answer.focus))!
     const practice = menu.find((d) => d.name === answer.practice)!
     const observation = topic.reading
     const watch = teachingLine(answer.watch, 'phrase', topic.watch)
@@ -222,7 +259,7 @@ export function prepareCoach(input: CoachInput) {
         {
           bodyPart: topic.label,
           observation,
-          reason,
+          reason: answer.focus + reason,
           action: teachingLine(answer.cue, 'cue', topic.action),
           priority: 1,
         },

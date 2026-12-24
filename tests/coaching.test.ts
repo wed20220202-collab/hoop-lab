@@ -12,7 +12,7 @@ const c = inputSchema.parse({
 })
 const plan = prepareCoach(c)
 const answer = {
-  focus: '前回との比較',
+  focus: plan.context.topics[0],
   practice: '守備の構え直し',
   watch: '前回の構えと今回の構え',
   purpose: '動き始めの違い',
@@ -39,7 +39,8 @@ describe('コーチの判定とAIの役割分担', () => {
     expect(d.summary).toContain(summary)
     expect(d.summary).toContain(comparison)
     expect(d.improvements[0]).toMatchObject({
-      reason: '前回の構えと今回の構えを見比べると、動き始めの違いを確認しやすくなります。',
+      reason:
+        answer.focus + '前回の構えと今回の構えを見比べると、動き始めの違いを確認しやすくなります。',
       action: answer.cue,
     })
     const partial = plan.assemble({
@@ -54,6 +55,20 @@ describe('コーチの判定とAIの役割分担', () => {
     expect(
       plan.assemble({ ...answer, practice: '一歩スライドして静止' }).recommendedDrills[0].name,
     ).toBe('一歩スライドして静止')
+  })
+  it('解説は今回の計測に対応する候補から選び、自由記述を除外してもAIの選択が残る', () => {
+    for (const focus of plan.context.topics) {
+      const point = plan.assemble({
+        ...answer,
+        focus,
+        watch: '右に14度',
+        purpose: '体幹の前傾',
+        cue: '膝を揃えてみよう。',
+      }).improvements[0]
+      expect(point.reason.startsWith(focus)).toBe(true)
+      expect(point.reason).not.toMatch(/14度|前傾/)
+      expect(point.action).not.toContain('揃えて')
+    }
   })
   it('映像を見返す説明に重複する語句や、姿勢の矯正指示を混ぜない', () => {
     for (const purpose of ['膝の差を把握', '左右のバランス確認', '膝の角度の確認']) {
@@ -92,7 +107,7 @@ describe('コーチの判定とAIの役割分担', () => {
   it('プレー別のメニュー、比較対象なし、符号つき時間と秒の単位を維持', () => {
     for (const mode of ['shot', 'free', 'jump', 'dribble', 'defense']) {
       const p = prepareCoach(inputSchema.parse({ ...c, mode, metrics: { elbow: 90 }, differences: {} }))
-      expect(p.context.topics).not.toContain('前回との比較')
+      expect(p.context.topics.join('')).not.toContain('前回差')
       const d = p.assemble({ ...answer, focus: p.context.topics[0], practice: p.context.menus[0] })
       expect(d.summary).toBe('右肘 90°。')
       expect(d.recommendedDrills).toHaveLength(1)

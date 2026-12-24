@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { metricDelta } from './features/pose/math'
 const angle = z.number().min(0).max(180).optional()
 const stats = z.strictObject({
   elbow: angle,
@@ -6,7 +7,7 @@ const stats = z.strictObject({
   leftKnee: angle,
   rightKnee: angle,
   trunk: angle,
-  shoulder: angle,
+  shoulder: z.number().min(0).max(90).optional(),
   setupKnee: angle,
   setupElbow: angle,
   extension: angle,
@@ -14,14 +15,29 @@ const stats = z.strictObject({
   hold: z.number().min(0).max(120).optional(),
   spread: angle,
 })
-export const allowedMetrics = Object.keys(stats.shape)
-export const inputSchema = z.strictObject({
-  mode: z.enum(['shot', 'free', 'defense', 'dribble', 'jump']),
-  hand: z.enum(['left', 'right']),
-  metrics: stats.refine((x) => Object.keys(x).length > 0),
-  confidence: z.number().min(0).max(1),
-  differences: z.partialRecord(stats.keyof(), z.number().min(-120000).max(120000)),
-})
+export type MetricKey = keyof typeof stats.shape
+export const allowedMetrics = Object.keys(stats.shape) as MetricKey[]
+export const inputSchema = z
+  .strictObject({
+    mode: z.enum(['shot', 'free', 'defense', 'dribble', 'jump']),
+    hand: z.enum(['left', 'right']),
+    metrics: stats.refine((x) => Object.keys(x).length > 0),
+    confidence: z.number().min(0).max(1),
+    differences: z.partialRecord(stats.keyof(), z.number().min(-120000).max(120000)),
+  })
+  .refine(({ metrics, differences }) => {
+    for (const key of allowedMetrics) {
+      const now = metrics[key],
+        delta = differences[key]
+      if (now !== undefined && now !== metricDelta(now, 0)) return false
+      if (delta === undefined) continue
+      if (now === undefined || delta !== metricDelta(delta, 0)) return false
+      // Validate the reconstructed baseline in the correct unit and physical range.
+      if (!stats.shape[key].safeParse(metricDelta(now, delta)).success) return false
+    }
+    return true
+  })
+export type CoachInput = z.infer<typeof inputSchema>
 const line = z.string().trim().min(1).max(380)
 export const feedbackSchema = z.strictObject({
   summary: line,

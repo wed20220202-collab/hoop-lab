@@ -20,6 +20,7 @@ import {
 import { Link } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { type Profile, db, award, type EventName, points } from '../database'
+import { coachVersion } from '../coachFacts'
 import { Count, HistoryChart, Level, useStats } from '../components/Stats'
 import { drills } from '../features/training/data'
 import { goals } from '../components/Registration'
@@ -41,7 +42,8 @@ const missions: [EventName, string, string][] = [
 export default function Home({ profile }: { profile: Profile }) {
   const d = useStats(),
     latest = d?.analyses[0]
-  const ai = useLiveQuery(() => (latest ? db.aiFeedback.get(latest.id) : undefined), [latest?.id])
+  const saved = useLiveQuery(() => (latest ? db.aiFeedback.get(latest.id) : undefined), [latest?.id])
+  const ai = saved && saved.id === latest?.id && saved.key.startsWith(coachVersion) ? saved : null
   if (!d) return null
   const done = (event: EventName) =>
     d.daily.some((x) => x.event === event || (event === 'quiz' && x.event === 'review'))
@@ -160,7 +162,7 @@ export default function Home({ profile }: { profile: Profile }) {
                 <b>{ai ? 'AIコーチ · Groq' : 'ローカルアドバイス'}</b>
               </div>
               <p>
-                {ai?.feedback.summary ??
+                {ai?.feedback.nextGoal ??
                   latest?.advice ??
                   'シュートは利き手側の真横から撮ってみよう。肘と膝が見えるよう、頭から足先まで画面に入れてください。'}
               </p>

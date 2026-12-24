@@ -14,6 +14,7 @@ import {
 import { makeBackup, parseBackup, csv, restore, wipe } from '../src/database/transfer'
 import { packageStats, requestAdvice } from '../src/components/Coach'
 import worker, { type Env } from '../worker/src/index'
+import { prepareCoach } from '../worker/src/coaching'
 import { inputSchema } from '../src/coachSchema'
 beforeEach(async () => {
   await wipe()
@@ -169,14 +170,22 @@ describe('コーチの通信', () => {
     const [url, options] = upstream.mock.calls[0]
     expect(url).toBe('https://api.groq.com/openai/v1/chat/completions')
     const payload = JSON.parse(String(options.body))
-    expect(JSON.parse(payload.messages[1].content)).toEqual(body)
+    const context = JSON.parse(payload.messages[1].content)
+    expect(context.measured).toEqual(['右肘', '右膝'])
+    expect(context.mode).toBe('シュートフォーム')
+    expect(context).not.toHaveProperty('metrics')
+    expect(context).not.toHaveProperty('differences')
+    expect(context).not.toHaveProperty('confidence')
+    expect(payload.messages[1].content).not.toMatch(/[0-9]/)
     expect(payload.messages).toHaveLength(2)
     expect(payload.response_format.type).toBe('json_schema')
     const format = payload.response_format.json_schema
     expect(format.strict).toBe(true)
     expect(format.schema.additionalProperties).toBe(false)
     expect(format.schema.required).toEqual(Object.keys(format.schema.properties))
-    expect(format.schema.properties.improvements.items.additionalProperties).toBe(false)
+    expect(format.schema.properties.focus.enum).toEqual(context.topics)
+    expect(format.schema.properties.practice.enum).toEqual(context.menus)
+    expect(format.schema.properties).not.toHaveProperty('summary')
     expect(payload.include_reasoning).toBe(false)
     expect(options.body).not.toContain(env.GROQ_API_KEY)
     expect((await run(body, origin, { ...config, GROQ_MODEL: 'alternate' })).status).toBe(502)
@@ -208,13 +217,12 @@ describe('コーチの通信', () => {
     }
   })
   it('出力の型を検証して許可Originにだけ回答', async () => {
+    const plan = prepareCoach(inputSchema.parse(body))
     const result = {
-      summary: '数値',
-      strengths: [],
-      improvements: [],
-      recommendedDrills: [],
-      nextGoal: '次',
-      encouragement: '応援',
+      focus: plan.context.topics[0],
+      practice: plan.context.menus[0],
+      explanation: '構えた瞬間をそろえて比べると、動き始めの違いを見つけやすくなります。',
+      cue: '楽に動ける速さで試してみよう。',
     }
     const stub = (o: unknown) =>
       vi.stubGlobal('fetch', async () =>
@@ -224,7 +232,7 @@ describe('コーチの通信', () => {
     expect((await run()).status).toBe(502)
     stub(result)
     const r = await run()
-    expect(await r.json()).toEqual(result)
+    expect(await r.json()).toEqual(plan.assemble(result))
     expect(r.headers.get('Access-Control-Allow-Origin')).toBe(env.ALLOWED_ORIGINS)
     const repeat = vi.fn()
     vi.stubGlobal('fetch', repeat)

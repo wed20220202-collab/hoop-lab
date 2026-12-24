@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { MessagesSquare, ShieldCheck } from 'lucide-react'
+import { Calculator, MessagesSquare, ShieldCheck } from 'lucide-react'
 import { allowedMetrics, feedbackSchema, inputSchema, type Feedback } from '../coachSchema'
-import { db, storageError, type Analysis } from '../database'
+import { coachFacts, coachKey, metricDelta, signed } from '../coachFacts'
+import { db, fmtDate, storageError, type Analysis } from '../database'
 import { metricInfo, modes } from '../features/pose/math'
+import './coach.css'
 export const endpoint = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') || ''
 export function packageStats(a: Analysis, prev?: Analysis) {
   const metrics: Record<string, number> = {},
@@ -21,7 +23,7 @@ export function packageStats(a: Analysis, prev?: Analysis) {
       prev.detail?.kind === a.detail?.kind &&
       Number.isFinite(prev.metrics[key])
     )
-      differences[key] = Number((a.metrics[key] - prev.metrics[key]).toFixed(2))
+      differences[key] = metricDelta(a.metrics[key], prev.metrics[key])
   }
   return { mode: a.mode, hand: a.hand, metrics, confidence: a.confidence, differences }
 }
@@ -39,28 +41,93 @@ export async function requestAdvice(body: unknown, signal: AbortSignal, url = en
   if (!result.ok) throw Error(String(result.status))
   return feedbackSchema.parse(await result.json())
 }
+function CalculatedResults({
+  facts,
+  previous,
+}: {
+  facts: ReturnType<typeof coachFacts>
+  previous?: Analysis | null
+}) {
+  const comparable = facts.rows.filter((r) => r.previous != null && r.delta != null)
+  return (
+    <section className="card stack coach-facts">
+      <div className="row justify-between">
+        <h2 className="headline">
+          <Calculator />
+          今回の計測結果
+        </h2>
+        <span className="coach-source">端末で計算</span>
+      </div>
+      <p>{facts.summary}</p>
+      {facts.rows.some((r) => r.key === 'trunk' || r.key === 'shoulder') && (
+        <small className="muted">
+          体幹や肩の値は画面上の傾きの大きさです。どちらに傾いているかは判定しません。
+        </small>
+      )}
+      {previous && comparable.length > 0 && (
+        <div className="coach-comparison">
+          <h3>前回差（今回 − 前回）</h3>
+          <p className="muted">比較した記録　{fmtDate(previous.at)}</p>
+          <table aria-label="前回と今回の計測値と差">
+            <thead>
+              <tr>
+                <th scope="col">項目</th>
+                <th scope="col">前回</th>
+                <th scope="col">今回</th>
+                <th scope="col">前回差</th>
+              </tr>
+            </thead>
+            <tbody>
+              {comparable.map((r) => (
+                <tr key={r.key}>
+                  <th scope="row">{r.label}</th>
+                  <td>
+                    {r.previous}
+                    {r.unit}
+                  </td>
+                  <td>
+                    {r.value}
+                    {r.unit}
+                  </td>
+                  <td>
+                    {signed(r.delta!)}
+                    {r.unit}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted">＋は増加、−は減少を表します。良し悪しを示す点数ではありません。</p>
+        </div>
+      )}
+    </section>
+  )
+}
+
 function ResponseCard({ data: d }: { data: Feedback }) {
   return (
     <div className="stack">
       <h3>AIコーチのコメント · Groq</h3>
-      <p>{d.summary}</p>
       {d.strengths.map((s, i) => (
         <p key={i}>良かった点　{s}</p>
       ))}
       {[...d.improvements]
         .sort((a, b) => a.priority - b.priority)
         .map((x, i) => (
-          <div className="card" key={i}>
+          <div className="coach-point" key={i}>
             <b>
               {i + 1}. {x.bodyPart}
             </b>
-            <p>{x.observation}</p>
+            <p className="coach-observation">
+              <b>計算結果</b>　{x.observation}
+            </p>
             <p>{x.reason}</p>
             <strong>{x.action}</strong>
           </div>
         ))}
+      {d.recommendedDrills.length > 0 && <h3>おすすめの練習</h3>}
       {d.recommendedDrills.map((x, i) => (
-        <div key={i}>
+        <div className="coach-drill" key={i}>
           <h4>{x.name}</h4>
           <p>{x.description}</p>
           <p>
@@ -80,10 +147,33 @@ function ResponseCard({ data: d }: { data: Feedback }) {
   )
 }
 export function Coach({ analysis: a, previous }: { analysis: Analysis; previous?: Analysis | null }) {
-  const input = packageStats(a, previous ?? undefined),
-    key = JSON.stringify(input)
+  const input = packageStats(a, previous ?? undefined)
+  const checked = inputSchema.safeParse(input)
+  const key = coachKey(input)
+  return (
+    <>
+      {checked.success && <CalculatedResults facts={coachFacts(checked.data)} previous={previous} />}
+      <ExternalCoach key={key} cacheKey={key} analysis={a} input={input} valid={checked.success} />
+    </>
+  )
+}
+
+function ExternalCoach({
+  analysis: a,
+  input,
+  cacheKey: key,
+  valid,
+}: {
+  analysis: Analysis
+  input: ReturnType<typeof packageStats>
+  cacheKey: string
+  valid: boolean
+}) {
   const enabled = useLiveQuery(async () => (await db.settings.get('app'))?.ai ?? false)
-  const cached = useLiveQuery(() => db.aiFeedback.where('key').equals(key).first(), [key])
+  const cached = useLiveQuery(
+    async () => (await db.aiFeedback.where('key').equals(key).first()) ?? null,
+    [key],
+  )
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const ctl = useRef<AbortController | null>(null)
@@ -116,14 +206,17 @@ export function Coach({ analysis: a, previous }: { analysis: Analysis; previous?
       if (ctl.current === controller) setBusy(false)
     }
   }
-  const valid = inputSchema.safeParse(input).success
   return (
     <section className="card stack">
       <h2 className="headline">
         <MessagesSquare />
         外部AIコーチ
       </h2>
-      {cached ? (
+      {cached === undefined || enabled === undefined ? (
+        <p className="muted" role="status">
+          保存済みの回答を確認しています…
+        </p>
+      ) : cached?.key === key && valid ? (
         <ResponseCard data={cached.feedback} />
       ) : !enabled || !endpoint ? (
         <p className="muted">
@@ -136,9 +229,11 @@ export function Coach({ analysis: a, previous }: { analysis: Analysis; previous?
         <p>送信できる関節の計測値が不足しています。</p>
       ) : (
         <>
-          <p className="row text-sm muted">
+          <p className="coach-privacy muted">
             <ShieldCheck size={18} />
-            下の数値だけをCloudflare経由でGroqに送ります。画像・動画・名前は送りません。
+            <span>
+              Cloudflareで数値をもとに判定し、Groqが結果を解説して練習を提案します。画像・動画・名前は送りません。
+            </span>
           </p>
           <details>
             <summary>送信データを確認</summary>
@@ -151,7 +246,9 @@ export function Coach({ analysis: a, previous }: { analysis: Analysis; previous?
                 <p key={k}>
                   {m.label}　{v}
                   {m.unit}{' '}
-                  {k in input.differences ? '（前回差 ' + input.differences[k] + m.unit + '）' : ''}
+                  {k in input.differences
+                    ? '（前回差 ' + signed(input.differences[k]) + m.unit + '）'
+                    : ''}
                 </p>
               )
             })}

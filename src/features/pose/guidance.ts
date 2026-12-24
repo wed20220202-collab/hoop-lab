@@ -1,4 +1,4 @@
-import { formatValue, labelOf, metricInfo, round, shoot, type Metrics, type Options } from './math'
+import { formatValue, labelOf, metricDelta, metricInfo, shoot, type Metrics, type Options } from './math'
 type Reading = Options & { metrics: Metrics }
 export function difference(now: Reading, old?: Reading) {
   if (!old) return ''
@@ -12,7 +12,7 @@ export function difference(now: Reading, old?: Reading) {
     'elbow',
     'trunk',
   ]) {
-    const diff = round(now.metrics[key] - old.metrics[key], 2)
+    const diff = metricDelta(now.metrics[key], old.metrics[key])
     if (!Number.isFinite(diff)) continue
     return (
       metricInfo(key, now.hand).label +

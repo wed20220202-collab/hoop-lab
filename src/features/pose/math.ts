@@ -28,6 +28,11 @@ export type Metrics = Record<string, number>
 export const shoot = (mode: Mode) => mode === 'shot' || mode === 'free'
 export const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n))
 export const round = (n: number, precision = 1) => Number(n.toFixed(precision))
+// Angles, durations and their deltas are recorded to at most two decimal places.
+export function metricDelta(current: number, previous: number) {
+  const difference = round(current - previous, 2)
+  return difference === 0 ? 0 : difference
+}
 export const mean = (x: number[]) => x.reduce((sum, y) => sum + y, 0) / x.length
 export const sd = (x: number[]) => {
   const m = mean(x)

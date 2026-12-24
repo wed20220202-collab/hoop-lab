@@ -39,6 +39,11 @@ test('外部AIは同意と送信操作が必要。上限時も端末内の助言
   await page.getByText('分析を開始', { exact: true }).click()
   const send = page.getByRole('button', { name: '数値を送信してアドバイスを受ける' })
   await expect(page.getByText('外部AIはオフ', { exact: false })).toBeVisible({ timeout: 32000 })
+  const calculated = page.locator('.coach-facts')
+  await expect(calculated).toContainText('鉛直')
+  await expect(calculated).toContainText('水平')
+  await expect(calculated).toContainText('左右差')
+  const before = await calculated.innerText()
   await expect(send).toHaveCount(0)
   await page.getByText('AI利用設定').click()
   await consent.click()
@@ -51,6 +56,7 @@ test('外部AIは同意と送信操作が必要。上限時も端末内の助言
   await expect(page.getByText(/利用上限に達しました/)).toBeVisible()
   await expect(page.getByRole('heading', { name: 'ローカルアドバイス' })).toBeVisible()
   await expect(send).toBeEnabled()
+  expect(await calculated.innerText()).toBe(before)
   expect(posts).toHaveLength(1)
   expect(posts[0]).toEqual({
     mode: 'defense',

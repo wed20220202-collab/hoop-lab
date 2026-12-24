@@ -1,0 +1,85 @@
+.coach-facts {
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.8;
+}
+.coach-source {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--blue);
+}
+.coach-comparison {
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.coach-comparison p {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.coach-comparison table {
+  width: 100%;
+  table-layout: fixed;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+  margin: 10px 0;
+}
+.coach-comparison th,
+.coach-comparison td {
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.coach-comparison th:first-child {
+  text-align: left;
+  width: 34%;
+}
+.coach-comparison thead th {
+  background: var(--panel);
+  color: var(--muted);
+}
+.coach-comparison tbody th {
+  font-weight: 500;
+}
+.coach-comparison td:last-child {
+  color: var(--blue);
+  font-weight: 700;
+}
+.coach-privacy {
+  display: flex;
+  align-items: flex-start;
+  font-size: 13px;
+  gap: 8px;
+}
+.coach-privacy svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.coach-point,
+.coach-drill {
+  display: grid;
+  gap: 6px;
+  line-height: 1.75;
+}
+.coach-point {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.coach-observation {
+  color: var(--muted);
+  font-size: 13px;
+}
+.coach-observation b {
+  color: var(--blue);
+}
+.coach-drill {
+  border-left: 3px solid var(--lime);
+  padding-left: 12px;
+}
+.coach-drill p:last-child {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--lime);
+}

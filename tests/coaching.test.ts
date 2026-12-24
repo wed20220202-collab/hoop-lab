@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest'
+import { prepareCoach } from '../worker/src/coaching'
+import { inputSchema } from '../src/coachSchema'
+import { coachFacts } from '../src/coachFacts'
+
+const c = inputSchema.parse({
+  mode: 'defense',
+  hand: 'right',
+  confidence: 0.95,
+  metrics: { leftKnee: 160, rightKnee: 160, trunk: 0, shoulder: 14 },
+  differences: { leftKnee: 10, rightKnee: -10, trunk: -8, shoulder: 10 },
+})
+const plan = prepareCoach(c)
+const answer = {
+  focus: '前回との比較',
+  practice: '守備の構え直し',
+  explanation: '構えた瞬間をそろえて比べると、動き始めの違いを見つけやすくなります。',
+  cue: '息を止めずに構えを作ってみよう。',
+}
+describe('コーチの判定とAIの役割分担', () => {
+  it('Groqは差分の方向と判定だけを受け取る。数値・画像・識別子を渡さない', () => {
+    expect(plan.context.findings).toEqual([
+      '体幹は鉛直と一致',
+      '肩の線は水平と差あり',
+      '両膝の投影角は同じ',
+    ])
+    expect(plan.context.changes).toEqual([
+      '左膝（投影）は増加',
+      '右膝（投影）は減少',
+      '体幹と鉛直の差は減少',
+      '肩と水平の差は増加',
+    ])
+    expect(JSON.stringify(plan.context)).not.toMatch(/[0-9°]|confidence|hand|metrics|id|name|image/)
+  })
+  it('判定はプログラムから、解説と練習はAIの選択から組み立てる', () => {
+    const d = plan.assemble(answer)
+    const { summary, comparison } = coachFacts(c)
+    expect(d.summary).toContain(summary)
+    expect(d.summary).toContain(comparison)
+    expect(d.improvements[0]).toMatchObject({ reason: answer.explanation, action: answer.cue })
+    expect(d.recommendedDrills[0].name).toBe(answer.practice)
+    expect(
+      plan.assemble({ ...answer, practice: '一歩スライドして静止' }).recommendedDrills[0].name,
+    ).toBe('一歩スライドして静止')
+  })
+  it.each([
+    '右膝が左より10°伸びています。',
+    '肩を垂直に近づけよう。',
+    '右足が前に出ている状態です。',
+    '体幹がやや前傾しています。',
+    '体幹が８°偏差している',
+    '肩が右にわずかに傾いています。',
+    '重心が不安定なことが確認できます。',
+    '膝を九十度にしてみよう。',
+  ])('過去の誤りを解説や練習の文章に混ぜても表示しない　%s', (bad) => {
+    const d = plan.assemble({ ...answer, explanation: bad, cue: bad })
+    expect(JSON.stringify(d)).not.toContain(bad)
+    expect(d.summary).toContain('左右差0°')
+    expect(d.summary).toContain('前回差')
+    expect(d.summary).toContain('-8°')
+  })
+  it('計測結果を上書きする項目・未知の練習・無関係な着眼点は拒否する', () => {
+    for (const patch of [
+      { summary: '不正' },
+      { observation: '不正' },
+      { practice: '長時間の反復' },
+      { focus: '動きのタイミング' },
+    ]) {
+      expect(() => plan.assemble({ ...answer, ...patch })).toThrow()
+    }
+  })
+  it('プレー別のメニュー、比較対象なし、符号つき時間と秒の単位を維持', () => {
+    for (const mode of ['shot', 'free', 'jump', 'dribble', 'defense']) {
+      const p = prepareCoach(inputSchema.parse({ ...c, mode, metrics: { elbow: 90 }, differences: {} }))
+      expect(p.context.topics).not.toContain('前回との比較')
+      const d = p.assemble({ ...answer, focus: p.context.topics[0], practice: p.context.menus[0] })
+      expect(d.summary).toBe('右肘 90°。')
+      expect(d.recommendedDrills).toHaveLength(1)
+    }
+    const { summary, comparison } = coachFacts(
+      inputSchema.parse({
+        ...c,
+        mode: 'shot',
+        metrics: { timing: -35, hold: 0.85 },
+        differences: { timing: 12, hold: -0.12 },
+      }),
+    )
+    expect(summary).toContain('腕の伸展速度のピークが35 ms先')
+    expect(comparison).toContain('+12 ms')
+    expect(comparison).toContain('-0.12 秒')
+  })
+})

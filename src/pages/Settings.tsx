@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { Registration } from '../components/Registration'
 import { endpoint } from '../components/Coach'
+import { coachVersion } from '../coachFacts'
 import {
   db,
   defaults,
@@ -59,7 +60,9 @@ function recordText(table: TableKey, row: any): string {
     case 'tactics':
       return row.name
     case 'aiFeedback':
-      return row.feedback.summary
+      return row.key?.startsWith(coachVersion)
+        ? row.feedback.nextGoal
+        : '旧版のAI回答（現在は使用しません）'
   }
 }
 function Records() {
@@ -274,7 +277,10 @@ export default function SettingsPage() {
           外部AIコーチ
         </h2>
         <p>
-          分析結果で送信ボタンを押すと、分析モード・利き手・関節の角度やタイミングの数値・検出信頼度・前回との差分をCloudflare経由でGroqへ送信します。画像、動画、骨格座標、ニックネームは送りません。
+          角度と前回との差は端末で計算します。分析結果で送信ボタンを押すと、分析モード・利き手・角度やタイミングの数値・検出信頼度・前回との差をCloudflareに送信します。
+        </p>
+        <p>
+          Cloudflare上のプログラムが計測値から判定した結果をGroqに渡します。AIが結果の見方を説明し、練習メニューを提案します。画像、動画、骨格座標、ニックネームは送りません。
         </p>
         <p>
           通信時にCloudflareがIPアドレスを扱います。生成AIには誤りがあり得ます。学校や保護者のルールを確認して利用してください。

@@ -151,8 +151,8 @@ function comparisonReadings(input: CoachInput): Topic['explanations'] | undefine
   const { mode, differences: d } = input
   if ((mode === 'shot' || mode === 'free') && d.timing !== undefined && input.metrics.timing === 0)
     return [
-      '今回は腕と膝の伸展速度のピークが同時です。前回差の符号は、前回から時間差がどう変わったかを示します。',
-      '今回は腕と膝を伸ばす速さが同時に最大になりました。伸ばし始めや伸びきる瞬間まで同じとは限りません。',
+      '今回の時間差は計測上ゼロです。前回差の符号は、前回から時間差がどう変わったかを示します。',
+      '今回、腕と膝のピークは同じ区間にありました。コマの間の細かい時間差は分かりません。',
     ]
   if ((mode === 'shot' || mode === 'free') && d.timing !== undefined)
     return [
@@ -193,7 +193,7 @@ function comparisonText(facts: ReturnType<typeof coachFacts>) {
   let note = ''
   if (timing?.previous !== undefined) {
     note =
-      '伸展速度のピークを比べると、前回は' +
+      '抽出したコマで伸展速度のピークを比べると、前回は' +
       peak(timing.previous) +
       '、今回は' +
       peak(timing.value) +
@@ -212,7 +212,21 @@ export function prepareCoach(input: CoachInput) {
   const { rows, comparison, kneeGap } = facts
   const changeText = comparisonText(facts)
   const m = input.metrics
-  const shotTiming = (input.mode === 'shot' || input.mode === 'free') && m.timing !== undefined
+  const shooting = input.mode === 'shot' || input.mode === 'free'
+  const shotTiming = shooting && m.timing !== undefined
+  const estimates = shooting
+    ? [
+        shotTiming && '腕と膝の時間差',
+        m.extension !== undefined && '肘の伸展量',
+        m.hold !== undefined && '腕の維持時間',
+        m.spread !== undefined && '伸展量のばらつき',
+      ].filter(Boolean)
+    : []
+  // This threshold only changes review guidance. Visibility is not angular accuracy.
+  const recheck = input.confidence < 0.8
+  const motionNote = estimates.length
+    ? estimates.join('・') + 'は抽出したコマからの推定値です。ボールが手を離れた瞬間は判定できません。'
+    : ''
   const hasTimingChange = shotTiming && input.differences.timing !== undefined
   const topics: Topic[] = []
   if (comparison)
@@ -269,8 +283,8 @@ export function prepareCoach(input: CoachInput) {
       explanations: [
         '伸ばす速さが最大になった瞬間を比べています。腕や膝が伸びきる瞬間とは区別しましょう。',
         m.timing === 0
-          ? '今回は腕と膝の伸展速度のピークが同時です。ボールが手を離れた時刻までは分かりません。'
-          : '時間差は腕と膝の動きの順番を知る手がかりです。ボールが手を離れた時刻までは分かりません。',
+          ? '計測上は腕と膝の伸展速度のピークが同時です。コマの間の細かい時間差は分かりません。'
+          : '時間差は腕と膝を伸ばす速さが最大になる順番を知る手がかりです。',
       ],
       reading: '腕と膝の伸展速度のピークの時間差（腕 − 膝） ' + m.timing + ' ms',
       watch: '膝と腕を伸ばす速さが最大になる瞬間',
@@ -368,30 +382,52 @@ export function prepareCoach(input: CoachInput) {
       : watch === purpose
         ? watch + 'を見比べるときは、カメラの位置と映像を止めるタイミングを同じにしてみよう。'
         : watch + 'を見比べると、' + purpose + 'を確認しやすくなります。'
-    const summary = facts.summary + (comparison ? ' 前回差（今回 − 前回）　' + comparison + '。' : '')
+    const prefix = recheck
+      ? '骨格の検出が不確かなため参考値です。'
+      : estimates.length
+        ? '映像からの推定値です。'
+        : ''
+    const current = prefix + facts.summary
+    const summary = current + (comparison ? ' 前回差（今回 − 前回）　' + comparison + '。' : '')
+    // Keep arithmetic available but do not interpret an uncertain track as a change
+    // in technique. Only the menu choice, never free text, is used in that case.
+    const review = '骨格の点が実際の関節に重なっているか、映像を止めて見てみよう。'
     return feedbackSchema.parse({
-      summary,
+      summary: summary.length <= 380 ? summary : current,
       strengths: [
-        comparison
-          ? '同じ条件で記録を重ねたので、前回からの変化を比べられます。'
-          : kneeGap !== undefined
-            ? '両膝を同じ画面に収めて、左右の見え方を比べられました。'
-            : 'フォームを記録できたので、次の練習で見比べる基準ができました。',
+        recheck
+          ? '見返すための記録が残せました。まず映像と骨格を照らし合わせましょう。'
+          : comparison
+            ? '前回と今回の記録がそろいました。撮影距離や構えが違うと、見える角度も変わります。'
+            : kneeGap !== undefined
+              ? '両膝を同じ画面に収めて、左右の見え方を比べられました。'
+              : 'フォームを記録できたので、次の練習で見比べる基準ができました。',
       ],
       improvements: [
         {
-          bodyPart: topic.label,
-          observation,
-          reason: answer.focus + reason,
-          action: impliesAsymmetry(answer.cue)
-            ? equalCue
-            : teachingLine(relevant(answer.cue, true), 'cue', fallback),
+          bodyPart: recheck ? '骨格の確認' : topic.label,
+          observation: recheck
+            ? comparison
+              ? prefix + '前回差（今回 − 前回）　' + comparison
+              : current
+            : observation,
+          reason: recheck
+            ? (comparison
+                ? '前回差は検出のずれでも生じます。フォームが変わったかどうかは、映像でも確認しましょう。'
+                : '関節の検出が不確かなため、今回は数値だけでフォームを判断できません。') + motionNote
+            : answer.focus + reason + motionNote,
+          action: recheck
+            ? review
+            : impliesAsymmetry(answer.cue)
+              ? equalCue
+              : teachingLine(relevant(answer.cue, true), 'cue', fallback),
           priority: 1,
         },
       ],
       recommendedDrills: [practice],
-      nextGoal:
-        '「' + practice.name + '」のあとに同じ条件でもう一度撮り、「' + topic.label + '」を見直そう。',
+      nextGoal: recheck
+        ? '明るい場所でカメラを固定し、全身と伸ばした手が映るように撮り直そう。'
+        : '「' + practice.name + '」のあとに同じ条件でもう一度撮り、「' + topic.label + '」を見直そう。',
       encouragement: '無理のないペースで、自分が動きやすい感覚を探していこう。',
     })
   }

@@ -19,6 +19,55 @@ const answer = {
   cue: '構えたときの足の向きに注目してみよう。',
 }
 describe('コーチの判定とAIの役割分担', () => {
+  it.each(['shot', 'free'] as const)('%s で時間差と伸展量を採用コマ内の推定として説明する', (mode) => {
+    const data = inputSchema.parse({
+      ...c,
+      mode,
+      confidence: 0.8,
+      metrics: { timing: 0, extension: 71.4 },
+      differences: { timing: -120, extension: 3.1 },
+    })
+    const p = prepareCoach(data)
+    for (const focus of p.context.topics) {
+      const d = p.assemble({ ...answer, focus, practice: p.context.menus[0] })
+      expect(d.strengths.join('')).not.toContain('同じ条件')
+      expect(d.summary).toContain('推定値')
+      const point = d.improvements[0]
+      expect(point.observation).toContain('抽出したコマ')
+      expect(point.observation).toContain('前回は膝が120 ms先、今回は同時')
+      expect(point.observation).toContain('腕と膝の時間差 -120 ms')
+      expect(point.reason).toContain('腕と膝の時間差・肘の伸展量は抽出したコマからの推定値')
+      expect(point.reason).toContain('ボールが手を離れた瞬間は判定できません')
+    }
+  })
+  it('検出が不確かな場合、前回差を数値として残し、自由記述よりも再確認を優先する', () => {
+    const low = { ...c, confidence: 0.79 }
+    const p = prepareCoach(low)
+    expect(p.context).toEqual(plan.context)
+    const d = p.assemble(answer)
+    const point = d.improvements[0]
+    expect(point.observation).toContain('参考値')
+    expect(point.observation).toContain(coachFacts(low).comparison)
+    expect(point.reason).toContain('検出のずれ')
+    expect(point.action).toContain('骨格の点')
+    expect(d.nextGoal).toContain('撮り直そう')
+    expect(d.recommendedDrills[0].name).toBe(answer.practice)
+    expect(JSON.stringify(d)).not.toContain(answer.cue)
+    expect(JSON.stringify(d)).not.toContain(answer.watch)
+  })
+  it('検出が不確かな初回だけの記録に前回差や未計測の時間差を追加しない', () => {
+    const p = prepareCoach({
+      ...c,
+      mode: 'shot',
+      confidence: 0.5,
+      metrics: { extension: 83.4 },
+      differences: {},
+    })
+    const d = p.assemble({ ...answer, focus: p.context.topics[0], practice: p.context.menus[0] })
+    expect(d.improvements[0].observation).toContain('参考値')
+    expect(d.improvements[0].reason).toContain('肘の伸展量は抽出したコマからの推定値')
+    expect(JSON.stringify(d)).not.toMatch(/前回差|時間差/)
+  })
   it('Groqは差分の方向と判定だけを受け取る。数値・画像・識別子を渡さない', () => {
     expect(plan.context.findings).toEqual([
       '体幹は鉛直と一致',

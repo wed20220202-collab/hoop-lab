@@ -14,6 +14,7 @@ export function sameReference(a: Analysis, b: Analysis) {
     a.hand === b.hand &&
     a.direction === b.direction &&
     a.detail?.kind === b.detail?.kind &&
+    a.detail?.sideShot?.version === b.detail?.sideShot?.version &&
     referencePoint(a) === referencePoint(b)
   )
 }

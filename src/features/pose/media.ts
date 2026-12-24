@@ -4,10 +4,12 @@ import {
   checkTrack,
   errorText,
   round,
+  shoot,
   type Options,
   type Point,
   type PoseFrame,
 } from './math'
+import { sampleTimes, verifyTorso } from './sampling'
 import type { createEngine } from './engine'
 
 export const badVideo =
@@ -127,9 +129,14 @@ export function createDetector(video: boolean, width: number, height: number, si
       }
     })
   }
-  async function detect(input: HTMLImageElement | HTMLVideoElement, time: number): Promise<Point[][]> {
+  async function detect(
+    input: HTMLImageElement | HTMLVideoElement,
+    time: number,
+    mirror = false,
+  ): Promise<Point[][]> {
     if (signal.aborted) throw abort()
     if (!ctx) throw new Error(engineError)
+    ctx.setTransform(mirror ? -1 : 1, 0, 0, 1, mirror ? canvas.width : 0, 0)
     ctx.drawImage(input, 0, 0, canvas.width, canvas.height)
     if (worker) {
       try {
@@ -201,39 +208,53 @@ export async function scan(
     if (!(end > start) || end - start > maxClip + 0.001)
       throw new Error('分析区間は ' + maxClip + ' 秒以内にしてください。')
   }
-  const detector = createDetector(video, width, height, signal)
+  // The two views must not share temporal tracking state. Use the same
+  // independent image detector for both, with one model allocation per scan.
+  const sideShot = video && shoot(opt.mode) && opt.direction === 'side'
+  const detector = createDetector(video && !sideShot, width, height, signal)
   const frames: PoseFrame[] = []
+  const verified = new Set<number>()
+  const times = video ? sampleTimes(start, end) : [start]
   let total = 0,
     hidden = false
-  const duration = end - start
-  // Target 12 samples per second. Adapt to both device latency and clip duration.
-  let step = Math.max(1 / 12, duration / 180)
   try {
-    for (let t = start; !video || t < end - 0.001; t += step) {
+    for (const t of times) {
       if (video) await seek(input, t, signal)
       if (signal.aborted) throw abort()
-      const init = performance.now()
-      const poses = await detector.detect(input, Math.round((t - start) * 1000))
-      const latency = (performance.now() - init) / 1000
-      if (total >= 1)
-        step = Math.max(1 / 12, duration / 180, 0.68 * step + 0.32 * Math.min(0.2, latency * 0.85))
+      const time = Math.round((t - start) * 1000)
+      const poses = await detector.detect(input, time)
       total++
       const problem = checkPose(poses)
       if (problem === errorText.multiple) throw new Error(problem)
       if (problem === errorText.hidden) hidden = true
       const frame = problem ? undefined : { t: round(t, 4), p: poses[0] }
       if (frame) {
+        if (sideShot) {
+          const alternate = await detector.detect(input, time, true)
+          if (alternate.length > 1) throw new Error(errorText.multiple)
+          const torso = verifyTorso(frame.p, alternate[0], opt.hand, width, height)
+          if (torso) {
+            frame.p = torso
+            verified.add(frame.t)
+          }
+        }
         const last = frames[frames.length - 1]
         if (last && !checkTrack(last, frame)) throw new Error(errorText.track)
         frames.push(frame)
       }
-      onProgress(video ? Math.min(1, (t - start + step) / duration) : 1, frame)
+      onProgress(total / times.length, frame)
       if (!video) break
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
     if (!frames.length || (video && frames.length < total * 0.5))
       throw new Error(hidden ? errorText.hidden : errorText.empty)
-    return analyze({ width, height, frames, start, end, kind: video ? 'video' : 'image', total }, opt)
+    const result = analyze(
+      { width, height, frames, start, end, kind: video ? 'video' : 'image', total },
+      opt,
+    )
+    if (sideShot)
+      result.detail.sideShot = { version: 2, torsoVerified: verified.has(result.detail.focus) }
+    return result
   } finally {
     detector.close()
   }

@@ -1,5 +1,5 @@
 import { formatValue, labelOf, metricDelta, metricInfo, shoot, type Metrics, type Options } from './math'
-type Reading = Options & { metrics: Metrics }
+type Reading = Options & { metrics: Metrics; confidence?: number }
 export function difference(now: Reading, old?: Reading) {
   if (!old) return ''
   for (const key of [
@@ -25,8 +25,17 @@ export function difference(now: Reading, old?: Reading) {
 }
 // Prompts invite replay or repeated observations, not biomechanical grading.
 // Coaching context: https://about.fiba.basketball/en/wabc-coaching-development-project
-export function guidance({ mode, hand, direction, metrics: m }: Reading, video: boolean) {
+export function guidance({ mode, hand, direction, metrics: m, confidence }: Reading, video: boolean) {
   const side = labelOf(hand)
+  if (confidence !== undefined && confidence < 0.8) {
+    return {
+      key: Object.keys(m)[0] ?? 'trunk',
+      cue: '骨格の位置',
+      advice:
+        '今回は関節の検出に不確かな部分があります。計測値を参考に、映像と骨格が重なるか確認しましょう。',
+      next: '明るい場所でスマホを固定し、手首や足首まで隠れないようにもう一度撮ってみよう。',
+    }
+  }
   if (shoot(mode)) {
     if (m.timing != null) {
       const lead =

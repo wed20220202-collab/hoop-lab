@@ -27,18 +27,54 @@ function outputOptions(model: string, shape: Plan['schema']) {
   }
 }
 
+// Groq can also return 400 *after* generation, when the model's output
+// fails JSON validation. A generic bad request is not sufficient to retry.
+// Inspect only a bounded error envelope, never log or reuse failed text.
+async function generationFailure(res: Response): Promise<boolean> {
+  const reader = res.body?.getReader()
+  if (!reader) return false
+  const buf = new Uint8Array(16 * 1024)
+  let used = 0
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (used + value.length > buf.length) return false
+      buf.set(value, used)
+      used += value.length
+    }
+    const error = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(buf.subarray(0, used)),
+    )?.error
+    if (!error || (error.type && error.type !== 'invalid_request_error')) return false
+    return (
+      error.code === 'json_validate_failed' ||
+      error.code === 'json_schema_validation_failed' ||
+      error.code === 'failed_generation' ||
+      (error.code == null &&
+        typeof error.failed_generation === 'string' &&
+        error.failed_generation.length > 0)
+    )
+  } catch {
+    return false
+  } finally {
+    void reader.cancel().catch(() => {})
+  }
+}
+
 // No third-party text, HTTP bodies, exception messages or input values are
 // passed through to diagnostics. Respect explicit delays within our deadline.
-function serviceError(res: Response): Failure {
+async function serviceError(res: Response): Promise<Failure> {
   const status = res.status
-  const retryable = [408, 500, 502, 503, 504].includes(status)
+  const retryable =
+    status === 400 ? await generationFailure(res) : [408, 500, 502, 503, 504].includes(status)
   const error = failure('provider_' + status, status === 429 ? 429 : 502, retryable)
   const after = res.headers.get('Retry-After')
   if (after && retryable) {
     const ms = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now()
     if (!Number.isNaN(ms)) error.wait = ms
   }
-  void res.body?.cancel().catch(() => {})
+  if (status !== 400) void res.body?.cancel().catch(() => {})
   return error
 }
 
@@ -101,7 +137,7 @@ export async function getAdvice(
   diag: Diagnostics,
   client: AbortSignal,
 ): Promise<Result> {
-  const body = JSON.stringify({
+  const request = {
     model,
     max_completion_tokens: 1200,
     ...outputOptions(model, plan.schema),
@@ -109,7 +145,8 @@ export async function getAdvice(
       { role: 'system', content: plan.prompt },
       { role: 'user', content: JSON.stringify(plan.context) },
     ],
-  })
+  }
+  let body = JSON.stringify(request)
   const deadline = Date.now() + budget
   const controller = new AbortController()
   const abort = () => controller.abort()
@@ -134,6 +171,11 @@ export async function getAdvice(
       const delay = Math.max(result.wait ?? 0, 250 + Math.floor(Math.random() * 200))
       if (Date.now() + delay + 3000 >= deadline) return result
       diag.retry = result.code
+      if (result.code === 'provider_400') {
+        // Keep the same model, input and local strict validator. Avoid
+        // repeating a provider-side schema failure on the second try.
+        body = JSON.stringify({ ...request, response_format: { type: 'json_object' } })
+      }
       await new Promise<void>((resolve) => setTimeout(resolve, delay))
     }
   } finally {

@@ -38,6 +38,7 @@ const detail = z.object({
   phases: z.array(z.object({ t: value, label: text })).max(240),
   focus: value,
   total: value.int().min(1),
+  sideShot: z.object({ version: z.literal(2), torsoVerified: bool }).optional(),
 })
 const analysis = z.object({
   ...base,

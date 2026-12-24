@@ -384,7 +384,7 @@ export default function Results({ analysis: a, history, compare, media, flipped,
                     <p className="ps-small">
                       {sameReference(a, previous)
                         ? difference(a, previous)
-                        : '撮影の種類または動作の時点が異なるため、前回差の計算には使いません。'}
+                        : '計測方式・撮影の種類・動作の時点が異なる記録は前回差の計算に使いません。'}
                       {previous.id !== prior?.id && '手動比較とコーチの前回差は別です。'}
                       {view === 'ghost'
                         ? '青の破線が比較対象です。腰を基準に揃えます。'
@@ -410,6 +410,15 @@ export default function Results({ analysis: a, history, compare, media, flipped,
               <Lightbulb size={20} />
               <h2>ローカルアドバイス</h2>
             </div>
+            {d?.sideShot && (
+              <p className="ps-small">
+                {d.phases.some((p) => p.label === 'リリース推定') &&
+                  'リリース推定は、肘の伸びが止まる付近の目安です。ボールが手を離れる瞬間とはずれることがあります。'}
+                {!prior &&
+                  candidates.some((item) => item.detail?.kind === 'video' && !item.detail.sideShot) &&
+                  '以前の計測方式の記録は比較から除きました。新しい方式で2本測ると前回差を確認できます。'}
+              </p>
+            )}
             <p>{prompt.advice}</p>
             <div className="ps-next">
               <b>次の練習で</b>
@@ -417,7 +426,7 @@ export default function Results({ analysis: a, history, compare, media, flipped,
             </div>
             {reproducibility.length >= 2 && (
               <p className="ps-small">
-                同じ条件の直近 {reproducibility.length} 本で、肘の伸展量のばらつきは{' '}
+                同じ設定の直近 {reproducibility.length} 本で、肘の伸展量のばらつきは{' '}
                 {round(sd(reproducibility))}° です。
               </p>
             )}
@@ -445,10 +454,10 @@ export default function Results({ analysis: a, history, compare, media, flipped,
               項目をタップすると拡大します。
             </p>
           )}
-          {a.confidence < 0.7 && (
+          {a.confidence < 0.8 && (
             <p className="ps-warning">
               <CircleAlert size={17} />
-              一部の関節が隠れています。全身が明るく映る位置に端末を固定してください。
+              一部の関節を読み取りにくい可能性があります。全身が明るく映る位置に端末を固定してください。
             </p>
           )}
           <div className="ps-metrics">

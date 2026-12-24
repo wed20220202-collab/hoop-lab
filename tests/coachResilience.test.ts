@@ -22,10 +22,22 @@ const answer = {
 const reply = (content: string) =>
   Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] })
 const error = (status: number) => new Response('private-upstream-body', { status })
+const generationError = (code?: string) =>
+  Response.json(
+    {
+      error: {
+        type: 'invalid_request_error',
+        code,
+        failed_generation: 'private-upstream-body',
+        message: 'private-upstream-body',
+      },
+    },
+    { status: 400 },
+  )
 
 // Origin is part of the cache key. Each case starts cold even with the same readings.
 let sequence = 0
-function setup() {
+function setup(readings = input) {
   const origin = 'https://test-' + ++sequence + '.example'
   const upstream = vi.fn<typeof fetch>()
   vi.stubGlobal('fetch', upstream)
@@ -46,7 +58,7 @@ function setup() {
           Origin: origin,
           'CF-Connecting-IP': '192.0.2.20',
         },
-        body: JSON.stringify(input),
+        body: JSON.stringify(readings),
       }),
       env,
     )
@@ -71,6 +83,91 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+describe('AIコーチの上流400の分類', () => {
+  const shot = inputSchema.parse({
+    mode: 'shot',
+    hand: 'right',
+    metrics: { elbow: 90, knee: 88, trunk: 26, extension: 80, timing: 170 },
+    confidence: 0.96,
+    differences: {},
+  })
+  const choices = prepareCoach(shot).context
+  const valid = { ...answer, focus: choices.topics[0], practice: choices.menus[0] }
+
+  it.each(['json_validate_failed', 'json_schema_validation_failed', 'failed_generation', undefined])(
+    'シュートでJSON生成エラー（%s）を識別した場合だけ出力形式を切り替えて再試行する',
+    async (code) => {
+      const { upstream, total, send } = setup(shot)
+      upstream
+        .mockResolvedValueOnce(generationError(code))
+        .mockResolvedValueOnce(reply(JSON.stringify(valid)))
+      const result = await send()
+      expect(result.status).toBe(200)
+      expect(result.headers.get('X-Coach-Retry')).toBe('provider_400')
+      expect(result.headers.get('X-Coach-Attempts')).toBe('2')
+      expect(result.headers.has('X-Coach-Error')).toBe(false)
+      expect(total).toHaveBeenCalledTimes(2)
+      const [first, second] = upstream.mock.calls.map(([, options]) => JSON.parse(String(options?.body)))
+      expect(first.response_format.type).toBe('json_schema')
+      expect(second).toEqual({ ...first, response_format: { type: 'json_object' } })
+      expect(JSON.stringify(second)).not.toContain('private-upstream-body')
+      const feedback = feedbackSchema.parse(await result.json())
+      expect(feedback.summary).toContain('右肘 90°')
+      expect(feedback.summary).toContain('170 ms')
+      const cached = await send()
+      expect(cached.headers.get('X-Coach-Cache')).toBe('hit')
+      expect(await cached.json()).toEqual(feedback)
+      expect(upstream).toHaveBeenCalledTimes(2)
+    },
+  )
+
+  it.each([
+    [
+      '出力形式を変えても候補外の回答は拒否',
+      () => reply(JSON.stringify({ ...valid, focus: '不明' })),
+      'invalid_choice',
+    ],
+    ['再度の生成失敗は打ち切り', () => generationError('json_validate_failed'), 'provider_400'],
+  ] as const)('%s、失敗をキャッシュしない', async (_, again, code) => {
+    const { upstream, send } = setup(shot)
+    upstream
+      .mockResolvedValueOnce(generationError('json_validate_failed'))
+      .mockResolvedValueOnce(again())
+    const r = await send()
+    expect(r.ok).toBe(false)
+    expect(r.headers.get('X-Coach-Error')).toBe(code)
+    expect(r.headers.get('X-Coach-Retry')).toBe('provider_400')
+    expect(await r.json()).toEqual({ error: 'local_advice' })
+    expect(upstream).toHaveBeenCalledTimes(2)
+    upstream.mockResolvedValueOnce(reply(JSON.stringify(valid)))
+    expect((await send()).status).toBe(200)
+    expect(upstream).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([
+    ['入力エラー', () => generationError('invalid_parameter')],
+    ['拒否', () => generationError('content_filter')],
+    [
+      'エラー本文が大き過ぎる',
+      () =>
+        Response.json(
+          { error: { code: 'json_validate_failed', message: 'x'.repeat(16384) } },
+          { status: 400 },
+        ),
+    ],
+    ['詳細不明', () => Response.json({ error: { type: 'invalid_request_error' } }, { status: 400 })],
+  ] as const)('%sの場合は再試行しない', async (_, bad) => {
+    const { upstream, send } = setup(shot)
+    upstream.mockResolvedValueOnce(bad())
+    const r = await send()
+    expect(r.ok).toBe(false)
+    expect(r.headers.get('X-Coach-Error')).toBe('provider_400')
+    expect(r.headers.has('X-Coach-Retry')).toBe(false)
+    expect(await r.json()).toEqual({ error: 'local_advice' })
+    expect(upstream).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('ドリブルのAIコーチの一時障害', () => {

@@ -23,6 +23,8 @@ export type PoseDetail = {
   phases: Phase[]
   focus: number
   total: number
+  // Absent on older results and on modes that do not use the side-shot estimator.
+  sideShot?: { version: 2; torsoVerified: boolean }
 }
 export type Metrics = Record<string, number>
 export const shoot = (mode: Mode) => mode === 'shot' || mode === 'free'
@@ -104,7 +106,7 @@ export function checkTrack(a: PoseFrame, b: PoseFrame) {
   if (good.length < 2 || !(b.t > a.t) || b.t - a.t > 0.65) return false
   return mean(good.map((i) => Math.hypot(a.p[i].x - b.p[i].x, a.p[i].y - b.p[i].y))) < 0.27
 }
-export function smooth(frames: PoseFrame[]): PoseFrame[] {
+export function smooth(frames: PoseFrame[], sideShot = false): PoseFrame[] {
   // Symmetric filter to avoid shifting the estimated timing. No filling occluded joints.
   return frames.map(({ t, p }, i) => ({
     t,
@@ -115,7 +117,9 @@ export function smooth(frames: PoseFrame[]): PoseFrame[] {
       const filter = (k: 'x' | 'y') => {
         const mid = (a[k] + b[k]) / 2
         const clean = Math.abs(q[k] - mid) > Math.abs(a[k] - b[k]) + 0.03 ? mid : q[k]
-        return round(mid * 0.34 + clean * 0.66, 5)
+        // Reduce rounding off of a short knee/hip minimum in a side-on shot.
+        const weight = sideShot && j >= 23 && j <= 28 ? 0.16 : 0.34
+        return round(mid * weight + clean * (1 - weight), 5)
       }
       return { ...q, x: filter('x'), y: filter('y') }
     }),
@@ -230,8 +234,42 @@ export function shotMotion(samples: Sample[], scale: number) {
   const phases: Phase[] = [],
     extra: Metrics = {},
     swings: number[] = []
+  // A short pause near the forehead can precede the main elbow extension.
+  // Follow the wrist relative to the shoulder, even as a jumper descends.
+  const reach = (q: ShotPoint) => q.shoulder.y - q.wrist.y
+  const unresolved = (f: ShotPoint, index: number, dip: ShotPoint) => {
+    let last = f
+    for (let j = index + 1; j < samples.length; j++) {
+      const q = samples[j]
+      if (q.t - last.t > 0.32 || q.t - f.t > 0.65) break
+      if (!shotPoint(q)) {
+        // A small opening with the wrist still climbing just before it
+        // disappears cannot establish a peak. Never bridge the occlusion.
+        return (
+          !q.wrist &&
+          q.t - f.t <= 0.32 &&
+          f.elbow - dip.elbow < 40 &&
+          reach(last) >= reach(f) + 0.03 * scale
+        )
+      }
+      // Do not follow a lowered arm or a new knee bend into another shot.
+      if (
+        reach(q) <= 0 ||
+        reach(q) < reach(f) - 0.08 * scale ||
+        q.knee < f.knee - 9 ||
+        q.elbow < f.elbow - 12
+      )
+        break
+      if (j === index + 1 && q.elbow > f.elbow + 1.5) return true
+      // A delayed increase needs support on two frames, not a single jump
+      // during an otherwise steady hold.
+      if (q.elbow > f.elbow + 6 && last.elbow > f.elbow + 1.5) return true
+      last = q
+    }
+    return false
+  }
   let motion: ShotPoint[] = []
-  for (const f of samples) {
+  for (const [index, f] of samples.entries()) {
     if (!shotPoint(f) || (motion.length && f.t - motion[motion.length - 1].t > 0.32)) motion = []
     if (!shotPoint(f)) continue
     motion.push(f)
@@ -241,20 +279,14 @@ export function shotMotion(samples: Sample[], scale: number) {
     if (
       f.knee - dip.knee < 9 ||
       f.hip.y > dip.hip.y - 0.04 * scale ||
-      f.elbow - dip.elbow < 11 ||
+      f.elbow - dip.elbow < 20 ||
       f.wrist.y > dip.wrist.y - 0.18 * scale
     )
       continue
     const prev = motion[motion.length - 2]
-    const next = samples[samples.indexOf(f) + 1]
-    if (
-      next &&
-      shotPoint(next) &&
-      next.t - f.t <= 0.32 &&
-      next.elbow > f.elbow + 1.5 &&
-      next.wrist.y < f.wrist.y + 0.02 * scale
-    )
-      continue
+    // A clip ending mid-rise cannot establish that extension has levelled off.
+    const next = samples[index + 1]
+    if (!next || !shotPoint(next) || next.t - f.t > 0.32 || unresolved(f, index, dip)) continue
     const rise = motion.slice(motion.indexOf(dip))
     if (rise.length < 3 || f.elbow < prev.elbow - 5) continue
     const arm = peakSpeed(rise, 'elbow'),
@@ -305,7 +337,7 @@ export function analyze(input: Omit<PoseDetail, 'focus' | 'phases'>, opt: Option
   if (!input.frames.length) throw new Error(errorText.empty)
   if (input.frames.some((f, i) => i > 0 && !checkTrack(input.frames[i - 1], f)))
     throw new Error(errorText.track)
-  const frames = smooth(input.frames)
+  const frames = smooth(input.frames, input.kind === 'video' && opt.direction === 'side' && shoot(opt.mode))
   const seq = frames.map((f) => sample(f, input.width, input.height, opt))
   const scales = seq.map((q) => q.scale).filter(Boolean)
   if (!scales.length) throw new Error(errorText.hidden)

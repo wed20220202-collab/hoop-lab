@@ -3,7 +3,7 @@ import { metricDelta, metricInfo } from './features/pose/math'
 
 export { metricDelta }
 // Keep legacy feedback in backups, but never mix a previous interpretation with a new report.
-export const coachVersion = 'measured-v10:'
+export const coachVersion = 'measured-v11:'
 export const coachKey = (input: unknown) => coachVersion + JSON.stringify(input)
 export const signed = (value: number) => (value > 0 ? '+' : '') + value
 
@@ -65,9 +65,10 @@ export function coachFacts(input: CoachInput) {
   if (other.length) current.push(other.map((r) => r.label + ' ' + r.value + r.unit).join('、') + '。')
   if (timing !== undefined)
     current.push(
-      timing === 0
-        ? '腕と膝の伸展速度のピークは同時（0 ms）。'
-        : (timing > 0 ? '膝' : '腕') + 'の伸展速度のピークが' + Math.abs(timing) + ' ms先です。',
+      '計測上、' +
+        (timing === 0
+          ? '腕と膝の伸展速度のピークは同時（0 ms）。'
+          : (timing > 0 ? '膝' : '腕') + 'の伸展速度のピークが' + Math.abs(timing) + ' ms先です。'),
     )
   const summary = current.join('')
   return { summary, comparison, rows, kneeGap }

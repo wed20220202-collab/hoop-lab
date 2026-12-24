@@ -85,10 +85,23 @@ function CalculatedResults({
           角度の基準時点　{point}（{round(analysis.detail.focus, 2)} 秒）
         </small>
       )}
+      {analysis.detail?.sideShot && (
+        <p className="muted">
+          {analysis.detail.sideShot.torsoVerified
+            ? '肩と腰は元の映像と左右反転した映像で照合しました。角度は画面上の推定値です。'
+            : '肩と腰の位置を反転映像で確認できません。体幹の角度は参考値です。骨格の位置を確認してください。'}
+        </p>
+      )}
+      {analysis.confidence < 0.8 && (
+        <p className="ps-warning">
+          検出が不十分なため数値は参考値です。関節を隠さず、明るい場所で撮り直してください。
+        </p>
+      )}
       <p>{facts.summary}</p>
       {timing && (
         <small className="muted">
-          時間差は腕の伸展速度が最大になる時刻から、膝の時刻を引いた値です。プラスなら膝、マイナスなら腕が先です。
+          抽出したコマで腕の伸展速度が最大になる時刻から、膝の時刻を引いた値です。プラスなら膝、マイナスなら腕が先です。0
+          ms は同じ区間内です。ボールが離れる時刻は測れません。
         </small>
       )}
       {analysis.mode === 'jump' && Number.isFinite(analysis.metrics.riseTime) && (
@@ -118,7 +131,17 @@ function CalculatedResults({
       {previous && comparable.length > 0 && (
         <div className="coach-comparison">
           <h3>前回差（今回 − 前回）</h3>
-          <p className="muted">同じ条件の直近の記録　{fmtDate(previous.at)}</p>
+          <p className="muted">比較対象の記録　{fmtDate(previous.at)}</p>
+          {(previous.confidence < 0.8 || previous.detail?.sideShot?.torsoVerified === false) && (
+            <p className="ps-warning">
+              前回の骨格には確認が必要な箇所があります。前回差は参考値として扱ってください。
+            </p>
+          )}
+          {analysis.detail?.sideShot && (
+            <p className="muted">
+              撮影距離や開始時の構えが違うと比較に影響します。セットと腕の伸びが映像に合っているか確認してください。
+            </p>
+          )}
           <table aria-label="前回と今回の計測値と差">
             <thead>
               <tr>
@@ -297,10 +320,10 @@ function ExternalCoach({
           <details>
             <summary>送信データを確認</summary>
             <p>
-              一時的な通信障害や回答の形式エラーが起きたときは、CloudflareからGroqへ同じ内容で最大1回再試行します。
+              一時的な通信障害や回答の形式エラーが起きたときは、CloudflareからGroqへ同じ測定内容で最大1回再試行します。回答形式を切り替える場合があります。
             </p>
             <p>
-              {modes[a.mode]}　{a.hand === 'right' ? '右' : '左'}利き　信頼度 {a.confidence}
+              {modes[a.mode]}　{a.hand === 'right' ? '右' : '左'}利き　検出の目安 {a.confidence}
             </p>
             {Object.entries(input.metrics).map(([k, v]) => {
               const m = metricInfo(k, a.hand)

@@ -144,6 +144,32 @@ describe('4種目の動作区間', () => {
     },
   )
 
+  it('正面ディフェンスの足幅が中央値の実測コマを選ぶ', () => {
+    const src = clip([380, 160, 300, 320, 200].map((width): Body =>
+      ({ ...frontPose, 27: [300, 650], 28: [300 + width, 650] })))
+    const { detail } = analyze(src, { mode: 'defense', hand: 'right', direction: 'front' })
+    expect(detail.focus).toBe(0.5)
+    expect(detail.phases).toEqual([{ t: 0.5, label: '足幅の中央値付近' }])
+  })
+  it('ドリブルは区間の先頭や追跡が途切れた位置でなく、手首の上昇と下降を確認する', () => {
+    const opt = { mode: 'dribble', hand: 'right', direction: 'side' } as const
+    const src = clip([545, 515, 490, 470, 490, 515, 545].map((y): Body =>
+      ({ ...sidePose, 14: [700, 400], 16: [700, y] })))
+    expect(analyze(src, opt).detail.phases).toEqual([])
+    src.frames.forEach((f, i) => (f.t = i / 8))
+    const { detail } = analyze(src, opt)
+    expect(detail.focus).toBe(0.375)
+    expect(detail.phases).toEqual([{ t: 0.375, label: '手首が上がった時点' }])
+    src.frames[3].p[16] = hidden
+    expect(analyze(src, opt).detail.phases).toEqual([])
+  })
+  it('正面で前腕が短く投影されたら手首を残して肘角度は保留する', () => {
+    const src = clip([{ ...frontPose, 14: [600, 375], 16: [605, 380] }])
+    const { metrics } = analyze(src, { mode: 'dribble', hand: 'right', direction: 'front' })
+    expect(metrics.elbow).toBeUndefined()
+    expect(metrics.wristHeight).toBeGreaterThan(0)
+    expect(metrics.leftKnee).toBe(120)
+  })
   it('ドリブルは手首の腰に対する高さと動画内の上下幅を区別', () => {
     const opt = { mode: 'dribble', hand: 'right', direction: 'side' } as const
     const frames = [450, 475, 525, 550].map((y): Body => ({

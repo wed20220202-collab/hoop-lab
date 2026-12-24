@@ -109,6 +109,7 @@ function Pane({
       height: d.height,
       mirror,
       hand: analysis.hand,
+      frontDribble: analysis.mode === 'dribble' && analysis.direction === 'front',
       trace,
       joint,
       cue: small ? '' : cue,
@@ -117,7 +118,7 @@ function Pane({
       reference: view === 'ghost' ? comparison : undefined,
       refAspect: ghost ? ghost.width / ghost.height : undefined,
     })
-  }, [frame, view, mirror, joint, cue, d, small, t, comparison, ghost, aligned, analysis.hand])
+  }, [frame, view, mirror, joint, cue, d, small, t, comparison, ghost, aligned, analysis.hand, analysis.mode, analysis.direction])
   return (
     <div className="ps-pane">
       <div className="ps-stage" style={{ aspectRatio: ratio, maxWidth: ratio * 53 + 'svh' }}>

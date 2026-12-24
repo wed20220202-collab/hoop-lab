@@ -49,6 +49,7 @@ export type Overlay = {
   height: number
   mirror: boolean
   hand: Hand
+  frontDribble?: boolean
   trace?: PoseFrame[]
   reference?: PoseFrame
   refAspect?: number
@@ -193,7 +194,7 @@ export function draw(canvas: HTMLCanvasElement, o: Overlay) {
   if (o.preview) return
   for (const j of new Set([13 + s, 25 + s, joint])) {
     if (!joints[j] || (o.flagsOnly && j !== joint)) continue
-    const value = jointAngle(p, j, o.width, o.height)
+    const value = jointAngle(p, j, o.width, o.height, o.frontDribble)
     if (value === null) continue
     const [a, b, d] = joints[j].map((i) => points[i])
     const theta = (xy: XY) => Math.atan2(xy.y - b.y, xy.x - b.x)

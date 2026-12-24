@@ -1,11 +1,11 @@
 import type { Analysis } from '../../database'
-import { metricDelta, metricInfo } from './math'
+import { metricDelta, metricInfo, stanceFrame, wristPeak } from './math'
 
 export function referencePoint(a: Analysis) {
   if (a.detail?.kind !== 'video') return a.detail?.kind === 'image' ? '静止画' : '記録'
-  return a.detail.phases.some((p) => p.label === '沈み込み' && p.t === a.detail!.focus)
-    ? '沈み込み'
-    : '動画の代表コマ'
+  return a.detail.phases.find(
+    (p) => ['沈み込み', wristPeak, stanceFrame].includes(p.label) && p.t === a.detail!.focus,
+  )?.label ?? '動画の代表コマ'
 }
 
 export function sameReference(a: Analysis, b: Analysis) {

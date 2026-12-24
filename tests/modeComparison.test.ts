@@ -37,6 +37,17 @@ function video(
   }
 }
 describe('種目別の前回差とAIの説明', () => {
+  it.each([['defense', '足幅の中央値付近'], ['dribble', '手首が上がった時点']] as const)(
+    '%s の新しい基準と従来の代表コマを混ぜない', (mode, label) => {
+      const old = video(mode, 2, { trunk: 5 }, false)
+      const a = video(mode, 1, { trunk: 4 }, false), b = video(mode, 3, { trunk: 3 }, false)
+      a.detail!.phases = b.detail!.phases = [{ t: 0.2, label }]
+      expect(referencePoint(b)).toBe(label)
+      expect(previousAnalysis(b, [old])).toBeUndefined()
+      expect(previousAnalysis(b, [old, a])).toBe(a)
+      expect(packageStats(b, old).differences).toEqual({})
+    },
+  )
   it.each(['defense', 'dribble', 'jump'] as const)(
     '%s　左右差ゼロで膝に違いがあると示唆しない',
     (mode) => {

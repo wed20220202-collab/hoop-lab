@@ -85,6 +85,14 @@ function CalculatedResults({
           角度の基準時点　{point}（{round(analysis.detail.focus, 2)} 秒）
         </small>
       )}
+      {analysis.mode === 'dribble' && analysis.direction === 'front' && !Number.isFinite(analysis.metrics.elbow) && (
+        <p className="muted">
+          腕が短く映る場合や関節が隠れた場合は、肘の角度と前回差を表示しません。肘を比べたいときはドリブルする手の側から真横で撮影してください。
+        </p>
+      )}
+      {analysis.direction === 'front' && (
+        <small className="muted">正面の膝角度は画面上での左右の見え方です。膝の曲げ伸ばしの深さは真横から確認してください。</small>
+      )}
       {analysis.detail?.sideShot && (
         <p className="muted">
           {analysis.detail.sideShot.torsoVerified

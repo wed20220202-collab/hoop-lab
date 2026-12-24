@@ -80,9 +80,18 @@ export const joints: Record<number, [number, number, number]> = {
   25: [23, 25, 27],
   26: [24, 26, 28],
 }
-export function jointAngle(p: Point[], joint: number, w: number, h: number) {
+export function jointAngle(p: Point[], joint: number, w: number, h: number, frontDribble = false) {
   if (!joints[joint]?.every((i) => visible(p[i]))) return null
   const [a, b, c] = joints[joint].map((i) => project(p[i], w, h))
+  if (frontDribble && (joint === 13 || joint === 14)) {
+    // A forearm pointing into the camera can have an unstable projected
+    // direction even at high landmark visibility. This is a signal gate.
+    if (!visible(p[joint + 10])) return null
+    const hip = project(p[joint + 10], w, h)
+    const torso = Math.hypot(a.x - hip.x, a.y - hip.y)
+    const short = Math.min(Math.hypot(a.x - b.x, a.y - b.y), Math.hypot(b.x - c.x, b.y - c.y))
+    if (torso < h * 0.05 || short < torso * 0.32) return null
+  }
   return angle(a, b, c)
 }
 export const side = (hand: Hand) => (hand === 'left' ? 0 : 1)
@@ -190,7 +199,7 @@ function sample({ p, t }: PoseFrame, w: number, h: number, opt: Options) {
     if (n != null && Number.isFinite(n)) m[key] = round(n, decimals)
   }
   const knee = jointAngle(p, 25 + s, w, h)
-  const elbow = jointAngle(p, 13 + s, w, h)
+  const elbow = jointAngle(p, 13 + s, w, h, front && opt.mode === 'dribble')
   if (shoot(opt.mode) || opt.mode === 'dribble') put('elbow', elbow)
   if (front) {
     put('leftKnee', jointAngle(p, 25, w, h))
@@ -218,6 +227,44 @@ function sample({ p, t }: PoseFrame, w: number, h: number, opt: Options) {
   return { t, m, scale, knee, elbow, hip, shoulder, wrist, ankle, left: pt(27), right: pt(28) }
 }
 type Sample = ReturnType<typeof sample>
+export const wristPeak = '手首が上がった時点'
+export const stanceFrame = '足幅の中央値付近'
+
+// Pick a real, fully measured frame. Avoid comparing different parts of
+// the dribble cycle or an arbitrary lead-in before a defensive slide.
+function representative(seq: Sample[], mode: Mode): Phase | undefined {
+  const middle = (seq[0].t + seq[seq.length - 1].t) / 2
+  function typical(candidates: Sample[], key: string, label: string) {
+    if (!candidates.length) return
+    const values = candidates.map((q) => q.m[key]).sort((a, b) => a - b)
+    const median = (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2
+    candidates.sort((a, b) => Math.abs(a.m[key] - median) - Math.abs(b.m[key] - median) ||
+      Math.abs(a.t - middle) - Math.abs(b.t - middle))
+    return { label, t: candidates[0].t }
+  }
+  const full = (q: Sample) => Number.isFinite(q.m.trunk) &&
+    (Number.isFinite(q.m.knee) || (Number.isFinite(q.m.leftKnee) && Number.isFinite(q.m.rightKnee)))
+  if (mode === 'defense') {
+    const good = seq.filter((q) => full(q) && Number.isFinite(q.m.stance))
+    if (good.length >= seq.length * 0.75) return typical(good, 'stance', stanceFrame)
+  }
+  if (mode !== 'dribble') return
+  const peaks = seq.filter((q, i) => {
+    const val = q.m.wristHeight
+    if (!full(q) || !Number.isFinite(val) ||
+        !(val > seq[i - 1]?.m.wristHeight && val >= seq[i + 1]?.m.wristHeight)) return false
+    // Require a distinct rise and fall on either side, without tracking gaps.
+    return [-1, 1].every((dir) => {
+      for (let j = i + dir; seq[j] && Math.abs(seq[j].t - q.t) <= 0.6; j += dir) {
+        const v = seq[j].m.wristHeight
+        if (!Number.isFinite(v) || v > val || Math.abs(seq[j].t - seq[j - dir].t) > 0.2) break
+        if (val - v >= 12) return true
+      }
+      return false
+    })
+  })
+  return typical(peaks, 'wristHeight', wristPeak)
+}
 type ShotPoint = Sample & { knee: number; elbow: number; hip: XY; shoulder: XY; wrist: XY }
 function shotPoint(f: Sample): f is ShotPoint {
   return !!(f.knee != null && f.elbow != null && f.hip && f.shoulder && f.wrist && f.scale)
@@ -378,6 +425,8 @@ export function analyze(input: Omit<PoseDetail, 'focus' | 'phases'>, opt: Option
         'wristRange',
         seq.map((q) => q.wrist?.y),
       )
+    const selected = representative(seq, opt.mode)
+    if (selected) phases.push(selected)
     if (shoot(opt.mode) && opt.direction === 'side') {
       const result = shotMotion(seq, scale)
       phases = result.phases
@@ -407,7 +456,7 @@ export function analyze(input: Omit<PoseDetail, 'focus' | 'phases'>, opt: Option
     }
   }
   const best = seq.reduce((a, b) => (Object.keys(a.m).length >= Object.keys(b.m).length ? a : b))
-  const focus = phases.find((p) => p.label === '沈み込み')?.t ?? best.t
+  const focus = phases.find((p) => ['沈み込み', wristPeak, stanceFrame].includes(p.label))?.t ?? best.t
   const m = seq.find((q) => q.t === focus)!.m
   if (!Object.keys(m).length) throw new Error(errorText.hidden)
   const s = side(opt.hand),

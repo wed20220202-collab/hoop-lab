@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sampleTimes, verifyTorso } from '../src/features/pose/sampling'
+import { invertedArtifact, sampleTimes, verifyTorso } from '../src/features/pose/sampling'
 import { hidden, type Point } from '../src/features/pose/math'
 import { sameReference } from '../src/features/pose/comparison'
 import { guidance } from '../src/features/pose/guidance'
@@ -20,6 +20,26 @@ describe('sampling and side shot geometry', () => {
     expect(new Set(long).size).toBe(180)
   })
   const point = (x: number, y: number, visibility = 1) => ({ x, y, visibility })
+  it('drops only a coincident inverted track and preserves multiple-person rejection', () => {
+    const pose = (x: number, sign: number) => {
+      const p = Array<Point>(33).fill(hidden)
+      p[11] = p[12] = point(x, 0.55 - sign * 0.15)
+      p[23] = p[24] = point(x, 0.55)
+      p[27] = point(x, 0.55 + sign * 0.25)
+      return p
+    }
+    const prior = pose(0.31, 1), a = pose(0.3, 1), b = pose(0.305, -1)
+    for (const poses of [[a, b], [b, a], [b]]) {
+      expect(invertedArtifact(poses, prior, 1920, 1080)).toBe(true)
+      expect(invertedArtifact(poses, undefined, 1920, 1080)).toBe(false)
+      expect(invertedArtifact(poses, pose(0.7, 1), 1920, 1080)).toBe(false)
+    }
+    for (const poses of [[a], [a, a], [a, pose(0.6, 1)], [a, pose(0.4, -1)], [a, b, a]]) {
+      expect(invertedArtifact(poses, prior, 1920, 1080)).toBe(false)
+    }
+    b[27] = hidden
+    expect(invertedArtifact([a, b], prior, 1920, 1080)).toBe(false)
+  })
   function pair(s: number) {
     const orig: Point[] = Array(33).fill(hidden),
       flipped: Point[] = Array(33).fill(hidden)

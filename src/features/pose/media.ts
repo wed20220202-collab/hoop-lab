@@ -9,7 +9,7 @@ import {
   type Point,
   type PoseFrame,
 } from './math'
-import { sampleTimes, verifyTorso } from './sampling'
+import { invertedArtifact, sampleTimes, verifyTorso } from './sampling'
 import type { createEngine } from './engine'
 
 export const badVideo =
@@ -222,8 +222,12 @@ export async function scan(
       if (video) await seek(input, t, signal)
       if (signal.aborted) throw abort()
       const time = Math.round((t - start) * 1000)
-      const poses = await detector.detect(input, time)
+      const detected = await detector.detect(input, time)
       total++
+      const previous = frames.at(-1)
+      const skip = sideShot && previous && t - previous.t <= 0.65 &&
+        invertedArtifact(detected, previous.p, width, height)
+      const poses = skip ? [] : detected
       const problem = checkPose(poses)
       if (problem === errorText.multiple) throw new Error(problem)
       if (problem === errorText.hidden) hidden = true

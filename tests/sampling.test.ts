@@ -6,6 +6,23 @@ import { guidance } from '../src/features/pose/guidance'
 import type { Analysis } from '../src/database'
 
 describe('sampling and side shot geometry', () => {
+  it('keeps side-shot samples on or after a frame boundary at 30 and 60 fps', () => {
+    const times = sampleTimes(0, 3, true)
+    expect(times).toHaveLength(36)
+    expect(times[10]).toBe(0.8334)
+    expect(times[22]).toBe(1.8334)
+    expect(times[12]).toBe(1)
+    expect(sampleTimes(0, 3)[10]).toBe(0.8333)
+    for (const start of [0, 0.2, 1.1234]) {
+      const grid = sampleTimes(start, start + 3, true)
+      expect(grid[0]).toBe(start)
+      grid.forEach((t, i) => {
+        const exact = start + i / 12
+        expect(t).toBeGreaterThanOrEqual(exact - 1e-10)
+        expect(t).toBeLessThan(exact + 0.0001)
+      })
+    }
+  })
   it('fixes the seek grid independent of inference time and uses the recorded timestamp', () => {
     const start = 1.1234
     const times = sampleTimes(start, start + 2.536)

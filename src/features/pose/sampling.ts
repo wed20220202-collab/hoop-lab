@@ -2,11 +2,19 @@ import { round, side, visible, type Hand, type Point } from './math'
 
 // Select exactly the same source timestamps regardless of decode/inference latency.
 // Round once here so the displayed timestamp and the one sent to the decoder agree.
-export function sampleTimes(start: number, end: number) {
+export function sampleTimes(start: number, end: number, independentImages = false) {
   const step = Math.max(1 / 12, (end - start) / 180)
   const times: number[] = []
   for (let i = 0; i < 180; i++) {
-    const t = round(start + i * step, 4)
+    const exact = start + i * step
+    // Independent image inference uses two views of the decoded surface.
+    // Never seek just before the intended frame boundary, e.g. 10/12 s
+    // rounded to 0.8333 s can decode the previous frame on a 30 fps clip.
+    // Leave the first user-selected time and VIDEO tracking grid intact.
+    const nearest = round(exact, 4)
+    const t = independentImages && i > 0 && nearest < exact - 1e-10
+      ? round(nearest + 0.0001, 4)
+      : nearest
     if (t >= end - 0.001) break
     times.push(t)
   }

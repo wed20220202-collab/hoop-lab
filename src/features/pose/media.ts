@@ -214,7 +214,7 @@ export async function scan(
   const detector = createDetector(video && !sideShot, width, height, signal)
   const frames: PoseFrame[] = []
   const verified = new Set<number>()
-  const times = video ? sampleTimes(start, end) : [start]
+  const times = video ? sampleTimes(start, end, sideShot) : [start]
   let total = 0,
     hidden = false
   try {

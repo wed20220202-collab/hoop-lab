@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { coachFacts } from '../../src/coachFacts'
+import { coachFacts, metricDelta } from '../../src/coachFacts'
 import { feedbackSchema, type CoachInput, type Feedback } from '../../src/coachSchema'
 import { modes } from '../../src/features/pose/math'
 
@@ -142,6 +142,11 @@ function teachingLine(text: string, kind: 'phrase' | 'cue', fallback: string) {
 // supported by the measurements actually shared with the Worker.
 function comparisonReadings(input: CoachInput): Topic['explanations'] | undefined {
   const { mode, differences: d } = input
+  if ((mode === 'shot' || mode === 'free') && d.timing !== undefined && input.metrics.timing === 0)
+    return [
+      '今回は腕と膝の伸展速度のピークが同時です。前回差の符号は、前回から時間差がどう変わったかを示します。',
+      '今回は腕と膝を伸ばす速さが同時に最大になりました。伸ばし始めや伸びきる瞬間まで同じとは限りません。',
+    ]
   if ((mode === 'shot' || mode === 'free') && d.timing !== undefined)
     return [
       '腕と膝の時間差は、伸ばす速さが最大になった順番を表します。どちらが先かは「今回」の欄の符号で読み取ります。',
@@ -169,9 +174,36 @@ function comparisonReadings(input: CoachInput): Topic['explanations'] | undefine
     ]
 }
 
+// The observation always includes the comparison, even if the selected
+// explanation focuses on a single measurement. Only the program supplies numbers.
+function comparisonText(facts: ReturnType<typeof coachFacts>) {
+  if (!facts.comparison) return ''
+  const { rows, kneeGap } = facts
+  const timing = rows.find((r) => r.key === 'timing')
+  const left = rows.find((r) => r.key === 'leftKnee')?.previous
+  const right = rows.find((r) => r.key === 'rightKnee')?.previous
+  const peak = (n: number) => (n === 0 ? '同時' : (n > 0 ? '膝' : '腕') + 'が' + Math.abs(n) + ' ms先')
+  let note = ''
+  if (timing?.previous !== undefined) {
+    note =
+      '伸展速度のピークを比べると、前回は' +
+      peak(timing.previous) +
+      '、今回は' +
+      peak(timing.value) +
+      'です。'
+  } else if (kneeGap !== undefined && left !== undefined && right !== undefined) {
+    note = '膝の左右差は前回' + Math.abs(metricDelta(left, right)) + '°、今回' + kneeGap + '°です。'
+  } else {
+    const row = rows.find((r) => r.previous !== undefined && (r.key === 'elbow' || r.key === 'knee'))
+    if (row) note = row.label + 'の角度は前回' + row.previous + '°、今回' + row.value + '°です。'
+  }
+  return note + '前回差（今回 − 前回）　' + facts.comparison
+}
+
 export function prepareCoach(input: CoachInput) {
   const facts = coachFacts(input)
   const { rows, comparison, kneeGap } = facts
+  const changeText = comparisonText(facts)
   const m = input.metrics
   const shotTiming = (input.mode === 'shot' || input.mode === 'free') && m.timing !== undefined
   const hasTimingChange = shotTiming && input.differences.timing !== undefined
@@ -180,7 +212,7 @@ export function prepareCoach(input: CoachInput) {
     topics.push({
       timing: hasTimingChange,
       label: '前回との比較',
-      reading: '前回差（今回 − 前回）　' + comparison,
+      reading: changeText,
       explanations: comparisonReadings(input) ?? [
         kneeGap !== undefined &&
         (input.differences.leftKnee !== undefined || input.differences.rightKnee !== undefined)
@@ -229,7 +261,9 @@ export function prepareCoach(input: CoachInput) {
       label: '動きのタイミング',
       explanations: [
         '伸ばす速さが最大になった瞬間を比べています。腕や膝が伸びきる瞬間とは区別しましょう。',
-        '時間差は腕と膝の動きの順番を知る手がかりです。ボールが手を離れた時刻までは分かりません。',
+        m.timing === 0
+          ? '今回は腕と膝の伸展速度のピークが同時です。ボールが手を離れた時刻までは分かりません。'
+          : '時間差は腕と膝の動きの順番を知る手がかりです。ボールが手を離れた時刻までは分かりません。',
       ],
       reading: '腕と膝の伸展速度のピークの時間差（腕 − 膝） ' + m.timing + ' ms',
       watch: '膝と腕を伸ばす速さが最大になる瞬間',
@@ -287,11 +321,19 @@ export function prepareCoach(input: CoachInput) {
     const answer = schema.parse(raw)
     const topic = topics.find((t) => t.explanations.includes(answer.focus))!
     const practice = menu.find((d) => d.name === answer.practice)!
-    const observation = topic.reading
+    const combined = topic.reading + '　' + changeText
+    const observation = !changeText
+      ? topic.reading
+      : topic.reading === changeText || combined.length > 380
+        ? changeText
+        : combined
     // A side view tracks arm vs knee on the same side, never left vs right.
     // Guard each generated fragment, even if another fragment was valid.
     const relevant = (s: string, needBoth = false) => {
       if (kneeGap === undefined && /左右/.test(s)) return ''
+      if (m.timing === 0 && /順番|先に|先行|遅れ|早い|速い|先後|時間差の違い/.test(s)) return ''
+      if (kneeGap === 0 && /左右の違い|左右の差|左右差のある/.test(s)) return ''
+      if ((input.mode === 'defense' || input.mode === 'jump') && /肘|手首|腕の角度/.test(s)) return ''
       if (!topic.timing) return s
       if (
         /左右|両足|両腕|始め|伸びき|伸び切|開始|先に|先行|遅れ|早い|速い|同時|利き手|足先|肩|手首/.test(

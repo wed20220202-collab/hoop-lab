@@ -37,6 +37,50 @@ function video(
   }
 }
 describe('種目別の前回差とAIの説明', () => {
+  it.each([
+    ['shot', 110, -80, '前回は腕が80 ms先、今回は膝が110 ms先です。'],
+    ['shot', -40, -150, '前回は腕が150 ms先、今回は腕が40 ms先です。'],
+    ['shot', 0, 70, '前回は膝が70 ms先、今回は同時です。'],
+    ['free', -80, 100, '前回は膝が100 ms先、今回は腕が80 ms先です。'],
+    ['free', 40, 160, '前回は膝が160 ms先、今回は膝が40 ms先です。'],
+    ['free', 0, -50, '前回は腕が50 ms先、今回は同時です。'],
+  ] as const)('%s　今回 %i ms、前回 %i ms の先後を全解説で表示', (mode, timing, before, line) => {
+    const current = video(mode, 2, { knee: 120, timing, trunk: 8 }, true)
+    const prior = video(mode, 1, { knee: 110, timing: before, trunk: 9 }, true)
+    const plan = prepareCoach(inputSchema.parse(packageStats(current, prior)))
+    if (timing === 0) expect(plan.context.topics.join('')).not.toContain('どちらが先か')
+    for (const focus of plan.context.topics) {
+      const p = plan.assemble({
+        focus,
+        practice: plan.context.menus[0],
+        watch: '腕と膝の動き',
+        purpose: '動きのつながり',
+        cue: '腕と膝に注目してみよう。',
+      }).improvements[0]
+      expect(p.observation).toContain(line)
+      expect(p.observation).toContain('前回差（今回 − 前回）')
+      expect(p.observation).toContain('膝 +10°')
+    }
+  })
+  it.each(['defense', 'dribble', 'jump'] as const)(
+    '%s　他の話題でも前回差と左右差を区別する',
+    (mode) => {
+      const current = video(mode, 2, { leftKnee: 161, rightKnee: 161, trunk: 0, shoulder: 0 }, false)
+      const prior = video(mode, 1, { leftKnee: 157, rightKnee: 169, trunk: 0, shoulder: 7.2 }, false)
+      const plan = prepareCoach(inputSchema.parse(packageStats(current, prior)))
+      for (const focus of plan.context.topics) {
+        const p = plan.assemble({
+          focus,
+          practice: plan.context.menus[0],
+          watch: '両膝の位置',
+          purpose: '構えの違い',
+          cue: '足の向きを見比べよう。',
+        }).improvements[0]
+        expect(p.observation).toContain('膝の左右差は前回12°、今回0°です。')
+        expect(p.observation).toContain('左膝（投影） +4°、右膝（投影） -8°')
+      }
+    },
+  )
   it.each(['shot', 'free', 'jump'] as const)(
     '%s　任意のコマや異なる撮影条件を除外し直近の沈み込みを選ぶ',
     (mode) => {

@@ -15,6 +15,14 @@ async function fit(p: Page) {
     .poll(() => p.evaluate(() => document.documentElement.scrollWidth - innerWidth))
     .toBeLessThanOrEqual(1)
 }
+async function restoreBackup(p: Page, raw: Buffer) {
+  // Download can finish before the UI unlocks. Use the same button as a user.
+  const [chooser] = await Promise.all([
+    p.waitForEvent('filechooser'),
+    p.getByRole('button', { name: 'JSONから復元', exact: true }).click(),
+  ])
+  await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: raw })
+}
 test('登録・再読み込み・テーマ・レベル・JSON書出しと復元', async ({ page: p }) => {
   await p.goto('./')
   await p.getByPlaceholder('例：ハル').fill('テスト選手')
@@ -44,9 +52,7 @@ test('登録・再読み込み・テーマ・レベル・JSON書出しと復元'
   await p.getByText('全データを削除').click()
   await p.getByText('スキップ').click()
   await route(p, 'settings')
-  await p
-    .locator('input[type=file]')
-    .setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: raw })
+  await restoreBackup(p, raw)
   await expect(p.getByRole('heading', { name: 'テスト選手' })).toBeVisible()
 })
 test('権限拒否・非搭載・無効な動画を処理', async ({ page: p }) => {
@@ -120,9 +126,7 @@ test('サブパス・オフラインで実画像を分析、再読込、JSONを�
   expect(record.detail.frames[0].p[0].visibility).toBe(0)
   expect(record.video).toBeUndefined()
   p.on('dialog', (d) => d.accept())
-  await p
-    .locator('input[type=file]')
-    .setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: raw })
+  await restoreBackup(p, raw)
   await expect(p.locator('#history a').first()).toBeVisible()
   expect(outgoing).toEqual([])
   if (browserName === 'chromium') {

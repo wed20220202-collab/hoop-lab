@@ -194,6 +194,12 @@ export default function Review({
             　{Math.floor((progress ?? 0) * 100)}%
           </div>
           <progress max={1} value={progress} />
+          {video && shoot(opt.mode) && opt.direction === 'side' && (
+            <p className="ps-small">
+              初回は腕の照合用モデル（約9.4
+              MB）の読み込みに時間がかかることがあります。動画の解析は端末内で行います。
+            </p>
+          )}
           <button type="button" className="btn secondary" onClick={() => controller.current?.abort()}>
             分析を中止
           </button>

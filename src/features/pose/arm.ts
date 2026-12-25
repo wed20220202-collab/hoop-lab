@@ -86,25 +86,35 @@ export function refineArm(
     near(a.elbow, base.elbow) &&
     near(a.wrist, base.wrist) &&
     longEnough(a)
-  function consensus(views: (ArmView | undefined)[]): Arm | undefined {
+  const limit = angleLimit('elbow')
+  if (limit == null) return
+  function consensus(views: (ArmView | undefined)[], tolerance: number): Arm | undefined {
     // A majority with a valid unrotated detection is required independently
     // for each model. Never let additional rotations outvote a missing arm.
     if (views.length !== armViews.length || !plausible(views[0])) return
     const ok = views.filter(plausible)
     if (ok.length <= armViews.length / 2) return
-    return {
+    const candidate = {
       shoulder: centre(ok.map((a) => a.shoulder)),
       elbow: centre(ok.map((a) => a.elbow)),
       wrist: centre(ok.map((a) => a.wrist)),
     }
+    // Component-wise medians can land between two incompatible arm poses.
+    // Require a majority of measured angles to support this estimate too.
+    const target = measure(candidate)
+    if (target == null) return
+    const support = ok.filter((view) => {
+      const observed = measure(view)
+      return observed != null && Math.abs(observed - target) <= tolerance
+    })
+    return support.length > armViews.length / 2 ? candidate : undefined
   }
-  const a = consensus(lite)
-  const b = consensus(full)
+  const a = consensus(lite, limit)
+  const b = consensus(full, limit)
   if (!a || !b || !longEnough(base) || !longEnough(a) || !longEnough(b)) return
   const x = measure(a)
   const y = measure(b)
-  const limit = angleLimit('elbow')
-  if (limit == null || x == null || y == null || Math.abs(x - y) > limit) return
+  if (x == null || y == null || Math.abs(x - y) > limit) return
   const anchor = centre([a.shoulder, b.shoulder])
   const result = p.slice()
   const s = side(hand)

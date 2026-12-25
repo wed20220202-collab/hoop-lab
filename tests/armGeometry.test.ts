@@ -122,7 +122,10 @@ describe('同じ選手の腕の照合', () => {
     const other = { ...a, hip: pixel(650, 400) }
     const majority = [a, undefined, a, other, a]
     expect(refineArm(pose(), 'right', image, majority, majority)).toBeDefined()
-    for (const missing of [[undefined, a, a, a, a], [a, a, other, other, undefined]]) {
+    for (const missing of [
+      [undefined, a, a, a, a],
+      [a, a, other, other, undefined],
+    ]) {
       expect(refineArm(pose(), 'right', image, missing, views())).toBeUndefined()
       expect(refineArm(pose(), 'right', image, views(), missing)).toBeUndefined()
     }
@@ -143,6 +146,21 @@ describe('同じ選手の腕の照合', () => {
     expect(refineArm(pose(), 'right', image, a, a)).toBeDefined()
     expect(refineArm(pose(), 'right', image, b, b)).toBeDefined()
     expect(refineArm(pose(), 'right', image, a, b)).toBeUndefined()
+  })
+
+  it('座標の中央値が一致しても実際の3方向が支持しなければ保留する', () => {
+    // Split estimates can manufacture a central wrist that no view measured.
+    // Missing detections never reduce the required majority of five.
+    const split = [wristAt(417), wristAt(483), wristAt(419), wristAt(481), undefined]
+    const noisy = [450, 412, 414, 486, 488].map(wristAt)
+    const equal = views()
+    for (const group of [split, noisy]) {
+      expect(refineArm(pose(), 'right', image, equal, group)).toBeUndefined()
+      expect(refineArm(pose(), 'right', image, group, equal)).toBeUndefined()
+    }
+    expect(refineArm(pose(), 'right', image, noisy, split)).toBeUndefined()
+    const supported = [450, 452, 448, 412, 488].map(wristAt)
+    expect(refineArm(pose(), 'right', image, supported, equal)).toBeDefined()
   })
 
   it('基準フレームの前後で補正を対称に弱め、範囲外の指定を拒む', () => {

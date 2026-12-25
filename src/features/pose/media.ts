@@ -87,8 +87,11 @@ export function createDetector(
   canvas.height = Math.round(height * scale)
   const ctx = canvas.getContext('2d', { alpha: false })
   let worker: Worker | undefined, engine: Awaited<ReturnType<typeof createEngine>> | undefined
-  let rejectPending: ((reason: Error) => void) | undefined
+  let closed = false
+  let workerReady = false
+  let cancelPending: (() => void) | undefined
   if (
+    !signal.aborted &&
     typeof Worker !== 'undefined' &&
     typeof OffscreenCanvas !== 'undefined' &&
     typeof createImageBitmap === 'function'
@@ -100,7 +103,9 @@ export function createDetector(
     }
   }
   function close() {
-    rejectPending?.(abort())
+    if (closed) return
+    closed = true
+    cancelPending?.()
     worker?.terminate()
     worker = undefined
     engine?.close()
@@ -108,32 +113,57 @@ export function createDetector(
     canvas.width = canvas.height = 0
     signal.removeEventListener('abort', close)
   }
-  signal.addEventListener('abort', close, { once: true })
-  async function offThread(w: Worker, time: number) {
+  if (signal.aborted) close()
+  else signal.addEventListener('abort', close, { once: true })
+
+  // Only one frame is in flight. Neither bitmap creation nor MediaPipe
+  // startup accepts an AbortSignal, so dispose resources that arrive late.
+  // Loading the model and WASM on a cold connection can take much longer
+  // than inference. Cancellation is immediate even while these files load.
+  async function bounded<T>(start: (active: () => boolean) => Promise<T>, timeoutMs: number) {
+    let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const interrupted = new Promise<never>((_, reject) => {
+      cancelPending = () => reject(abort())
+      timer = setTimeout(() => reject(new Error(engineError)), timeoutMs)
+    })
+    try {
+      return await Promise.race([interrupted, start(() => active && !closed)])
+    } finally {
+      active = false
+      clearTimeout(timer)
+      cancelPending = undefined
+    }
+  }
+  async function loadEngine(active: () => boolean) {
+    const { createEngine } = await import('./engine')
+    if (!active()) throw abort()
+    const model = await createEngine(base, video, false, full)
+    if (!active()) {
+      model.close()
+      throw abort()
+    }
+    engine = model
+    return model
+  }
+  async function offThread(w: Worker, time: number, active: () => boolean) {
     const image = await createImageBitmap(canvas)
-    if (signal.aborted) {
+    if (!active()) {
       image.close()
       throw abort()
     }
     return new Promise<Point[][]>((resolve, reject) => {
-      const timer = setTimeout(() => finish(), 25000)
-      function finish(poses?: Point[][]) {
-        clearTimeout(timer)
-        rejectPending = undefined
-        if (poses) resolve(poses)
-        else reject(new Error(engineError))
-      }
-      rejectPending = () => finish()
+      const fail = () => reject(new Error(engineError))
       w.onerror = (e) => {
         e.preventDefault()
-        finish()
+        fail()
       }
-      w.onmessage = ({ data }) => finish(data.poses)
+      w.onmessage = ({ data }) => (data.poses ? resolve(data.poses) : fail())
       try {
         w.postMessage({ image, time, base, video, full }, [image])
       } catch {
         image.close()
-        finish()
+        fail()
       }
     })
   }
@@ -143,7 +173,7 @@ export function createDetector(
     mirror = false,
     radians = 0,
   ): Promise<Point[][]> {
-    if (signal.aborted) throw abort()
+    if (closed) throw abort()
     if (!ctx) throw new Error(engineError)
     ctx.setTransform(mirror ? -1 : 1, 0, 0, 1, mirror ? canvas.width : 0, 0)
     if (radians) {
@@ -156,27 +186,26 @@ export function createDetector(
       ctx.drawImage(input, 0, 0, canvas.width, canvas.height)
     }
     if (worker) {
+      const current = worker
       try {
-        return await offThread(worker, time)
+        const poses = await bounded(
+          (active) => offThread(current, time, active),
+          workerReady ? 25000 : 90000,
+        )
+        workerReady = true
+        return poses
       } catch {
-        if (signal.aborted) throw abort()
+        if (closed) throw abort()
         worker?.terminate()
         worker = undefined
       }
     }
     try {
-      if (!engine) {
-        const { createEngine } = await import('./engine')
-        if (signal.aborted) throw abort()
-        engine = await createEngine(base, video, false, full)
-        if (signal.aborted) {
-          close()
-          throw abort()
-        }
-      }
-      return engine.detect(canvas, time)
+      const model = engine ?? (await bounded(loadEngine, 90000))
+      if (closed) throw abort()
+      return model.detect(canvas, time)
     } catch {
-      throw signal.aborted ? abort() : new Error(engineError)
+      throw closed ? abort() : new Error(engineError)
     }
   }
   return { detect, close, width: canvas.width, height: canvas.height }

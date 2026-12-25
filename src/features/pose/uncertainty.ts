@@ -20,9 +20,14 @@ export function angleLimit(key: string): number | undefined {
 
 export function unreliable(a: {
   confidence?: number
-  detail?: { sideShot?: { torsoVerified: boolean } }
+  detail?: { sideShot?: { torsoVerified: boolean; armVerified?: boolean } }
 }) {
-  return (a.confidence != null && a.confidence < 0.8) || a.detail?.sideShot?.torsoVerified === false
+  const sideShot = a.detail?.sideShot
+  return (
+    (a.confidence != null && a.confidence < 0.8) ||
+    sideShot?.torsoVerified === false ||
+    sideShot?.armVerified === false
+  )
 }
 
 export function anglePolicy(key: string, delta: number, uncertain = false) {

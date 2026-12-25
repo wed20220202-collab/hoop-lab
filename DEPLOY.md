@@ -12,7 +12,9 @@ git add .
 git status --short
 ```
 
-鍵、実際の生徒の映像やJSONが含まれないこと、`.github/workflows/deploy.yml`、`.env.example` と `public/models/pose_landmarker_lite.task` が含まれることを確認します。
+鍵、実際の生徒の映像やJSONが含まれないこと、`.github/workflows/deploy.yml`、`.env.example`、`public/models/pose_landmarker_lite.task` が含まれることを確認します。
+
+`npm ci` 時に `public/models/pose_landmarker_full.task` がなければ、`scripts/prepare.mjs` が Google の配布元から Full float16 v1 を取得します。ビルド時に両モデルの SHA-256 を確認し、一致しない場合は公開を中止します。配布先では両方を同じオリジンから読み込みます。ネットワークが制限された環境では検証済みの Full ファイルを同じパスに事前配置できます。
 
 ```sh
 git commit -m "Publish HOOP LAB"

@@ -3,6 +3,7 @@ import {
   checkPose,
   checkTrack,
   errorText,
+  measureFrames,
   round,
   shoot,
   type Options,
@@ -10,6 +11,7 @@ import {
   type PoseFrame,
 } from './math'
 import { invertedArtifact, sampleTimes, verifyTorso } from './sampling'
+import { armViews, refineArm, restoreArm, type ArmView } from './arm'
 import type { createEngine } from './engine'
 
 export const badVideo =
@@ -71,7 +73,13 @@ function abort() {
   return new DOMException('中止しました', 'AbortError')
 }
 
-export function createDetector(video: boolean, width: number, height: number, signal: AbortSignal) {
+export function createDetector(
+  video: boolean,
+  width: number,
+  height: number,
+  signal: AbortSignal,
+  full = false,
+) {
   const base = new URL(import.meta.env.BASE_URL, document.baseURI).href
   const canvas = document.createElement('canvas')
   const scale = Math.min(1, 1024 / Math.max(width, height))
@@ -122,7 +130,7 @@ export function createDetector(video: boolean, width: number, height: number, si
       }
       w.onmessage = ({ data }) => finish(data.poses)
       try {
-        w.postMessage({ image, time, base, video }, [image])
+        w.postMessage({ image, time, base, video, full }, [image])
       } catch {
         image.close()
         finish()
@@ -133,11 +141,20 @@ export function createDetector(video: boolean, width: number, height: number, si
     input: HTMLImageElement | HTMLVideoElement,
     time: number,
     mirror = false,
+    radians = 0,
   ): Promise<Point[][]> {
     if (signal.aborted) throw abort()
     if (!ctx) throw new Error(engineError)
     ctx.setTransform(mirror ? -1 : 1, 0, 0, 1, mirror ? canvas.width : 0, 0)
-    ctx.drawImage(input, 0, 0, canvas.width, canvas.height)
+    if (radians) {
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.translate(canvas.width / 2, canvas.height / 2)
+      ctx.rotate(radians)
+      ctx.drawImage(input, -canvas.width / 2, -canvas.height / 2, canvas.width, canvas.height)
+    } else {
+      ctx.drawImage(input, 0, 0, canvas.width, canvas.height)
+    }
     if (worker) {
       try {
         return await offThread(worker, time)
@@ -151,7 +168,7 @@ export function createDetector(video: boolean, width: number, height: number, si
       if (!engine) {
         const { createEngine } = await import('./engine')
         if (signal.aborted) throw abort()
-        engine = await createEngine(base, video, false)
+        engine = await createEngine(base, video, false, full)
         if (signal.aborted) {
           close()
           throw abort()
@@ -162,7 +179,7 @@ export function createDetector(video: boolean, width: number, height: number, si
       throw signal.aborted ? abort() : new Error(engineError)
     }
   }
-  return { detect, close }
+  return { detect, close, width: canvas.width, height: canvas.height }
 }
 export function seek(video: HTMLVideoElement, t: number, signal: AbortSignal) {
   if (signal.aborted) return Promise.reject(abort())
@@ -225,7 +242,10 @@ export async function scan(
       const detected = await detector.detect(input, time)
       total++
       const previous = frames.at(-1)
-      const skip = sideShot && previous && t - previous.t <= 0.65 &&
+      const skip =
+        sideShot &&
+        previous &&
+        t - previous.t <= 0.65 &&
         invertedArtifact(detected, previous.p, width, height)
       const poses = skip ? [] : detected
       const problem = checkPose(poses)
@@ -246,7 +266,7 @@ export async function scan(
         if (last && !checkTrack(last, frame)) throw new Error(errorText.track)
         frames.push(frame)
       }
-      onProgress(total / times.length, frame)
+      onProgress((sideShot ? 0.8 : 1) * (total / times.length), frame)
       if (!video) break
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
@@ -256,10 +276,86 @@ export async function scan(
       { width, height, frames, start, end, kind: video ? 'video' : 'image', total },
       opt,
     )
-    if (sideShot)
-      result.detail.sideShot = { version: 2, torsoVerified: verified.has(result.detail.focus) }
+    if (sideShot) {
+      const torsoVerified = verified.has(result.detail.focus)
+      result.detail.sideShot = { version: 3, torsoVerified, armVerified: false }
+      if (torsoVerified) {
+        try {
+          const refined = await recheckArm(input, opt, result, verified, detector, signal, onProgress)
+          if (refined) return refined
+        } catch (error) {
+          if (signal.aborted) throw abort()
+          // A missing optional model or failed re-seek preserves the first pass.
+          if (!(error instanceof Error) || ![engineError, badVideo].includes(error.message)) throw error
+        }
+      }
+      onProgress(1)
+    }
     return result
   } finally {
     detector.close()
+  }
+}
+
+async function recheckArm(
+  video: HTMLVideoElement,
+  opt: Options,
+  first: ReturnType<typeof analyze>,
+  verified: Set<number>,
+  detector: ReturnType<typeof createDetector>,
+  signal: AbortSignal,
+  onProgress: (progress: number, frame?: PoseFrame) => void,
+) {
+  const { focus, frames, width, height, start, end, total, phases } = first.detail
+  const index = frames.findIndex((f) => f.t === focus)
+  const nearby = frames.filter(
+    (f, i) => Math.abs(i - index) <= 2 && Math.abs(f.t - focus) <= 0.2 && verified.has(f.t),
+  )
+  async function collect(engine: typeof detector, pass: 0 | 1) {
+    const all = new Map<number, (ArmView | undefined)[]>()
+    for (const [i, frame] of nearby.entries()) {
+      await seek(video, frame.t, signal)
+      const views: (ArmView | undefined)[] = []
+      for (const radians of armViews) {
+        const poses = await engine.detect(video, Math.round((frame.t - start) * 1000), false, radians)
+        views.push(restoreArm(poses, opt.hand, radians, engine))
+      }
+      all.set(frame.t, views)
+      onProgress(0.8 + 0.1 * (pass + (i + 1) / nearby.length), frame)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      if (signal.aborted) throw abort()
+    }
+    return all
+  }
+
+  // Keep only one model instance in memory at a time, including on mobile.
+  const lite = await collect(detector, 0)
+  detector.close()
+  const fullDetector = createDetector(false, width, height, signal, true)
+  try {
+    const full = await collect(fullDetector, 1)
+    const corrected = frames.map((f, i) => {
+      const a = lite.get(f.t)
+      const b = full.get(f.t)
+      const p = a && b && refineArm(f.p, opt.hand, { width, height }, a, b, i - index)
+      return p ? { t: f.t, p } : f
+    })
+    if (corrected[index] === frames[index]) return
+    const refined = measureFrames(
+      { width, height, frames: corrected, start, end, kind: 'video', total },
+      opt,
+    )
+    // Never switch to another movement or definition of the comparison frame.
+    const next = refined.detail
+    if (
+      next.focus !== focus ||
+      next.phases.length !== phases.length ||
+      phases.some((p, i) => p.label !== next.phases[i].label || p.t !== next.phases[i].t)
+    )
+      return
+    next.sideShot = { version: 3, torsoVerified: true, armVerified: true }
+    return refined
+  } finally {
+    fullDetector.close()
   }
 }

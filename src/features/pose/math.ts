@@ -24,7 +24,8 @@ export type PoseDetail = {
   focus: number
   total: number
   // Absent on older results and on modes that do not use the side-shot estimator.
-  sideShot?: { version: 2; torsoVerified: boolean }
+  sideShot?:
+    { version: 2; torsoVerified: boolean } | { version: 3; torsoVerified: boolean; armVerified: boolean }
 }
 export type Metrics = Record<string, number>
 export const shoot = (mode: Mode) => mode === 'shot' || mode === 'free'
@@ -237,12 +238,17 @@ function representative(seq: Sample[], mode: Mode): Phase | undefined {
   function typical(candidates: Sample[], key: string, label: string) {
     if (!candidates.length) return
     const values = candidates.map((q) => q.m[key]).sort((a, b) => a - b)
-    const median = (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2
-    candidates.sort((a, b) => Math.abs(a.m[key] - median) - Math.abs(b.m[key] - median) ||
-      Math.abs(a.t - middle) - Math.abs(b.t - middle))
+    const median =
+      (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2
+    candidates.sort(
+      (a, b) =>
+        Math.abs(a.m[key] - median) - Math.abs(b.m[key] - median) ||
+        Math.abs(a.t - middle) - Math.abs(b.t - middle),
+    )
     return { label, t: candidates[0].t }
   }
-  const full = (q: Sample) => Number.isFinite(q.m.trunk) &&
+  const full = (q: Sample) =>
+    Number.isFinite(q.m.trunk) &&
     (Number.isFinite(q.m.knee) || (Number.isFinite(q.m.leftKnee) && Number.isFinite(q.m.rightKnee)))
   if (mode === 'defense') {
     const good = seq.filter((q) => full(q) && Number.isFinite(q.m.stance))
@@ -251,8 +257,12 @@ function representative(seq: Sample[], mode: Mode): Phase | undefined {
   if (mode !== 'dribble') return
   const peaks = seq.filter((q, i) => {
     const val = q.m.wristHeight
-    if (!full(q) || !Number.isFinite(val) ||
-        !(val > seq[i - 1]?.m.wristHeight && val >= seq[i + 1]?.m.wristHeight)) return false
+    if (
+      !full(q) ||
+      !Number.isFinite(val) ||
+      !(val > seq[i - 1]?.m.wristHeight && val >= seq[i + 1]?.m.wristHeight)
+    )
+      return false
     // Require a distinct rise and fall on either side, without tracking gaps.
     return [-1, 1].every((dir) => {
       for (let j = i + dir; seq[j] && Math.abs(seq[j].t - q.t) <= 0.6; j += dir) {
@@ -384,7 +394,22 @@ export function analyze(input: Omit<PoseDetail, 'focus' | 'phases'>, opt: Option
   if (!input.frames.length) throw new Error(errorText.empty)
   if (input.frames.some((f, i) => i > 0 && !checkTrack(input.frames[i - 1], f)))
     throw new Error(errorText.track)
-  const frames = smooth(input.frames, input.kind === 'video' && opt.direction === 'side' && shoot(opt.mode))
+  return measureFrames(
+    {
+      ...input,
+      frames: smooth(
+        input.frames,
+        input.kind === 'video' && opt.direction === 'side' && shoot(opt.mode),
+      ),
+    },
+    opt,
+  )
+}
+
+// Measurement and overlay must see identical coordinates. The second pass
+// revisits the decoded frame, so never apply temporal smoothing a second time.
+export function measureFrames(input: Omit<PoseDetail, 'focus' | 'phases'>, opt: Options) {
+  const frames = input.frames
   const seq = frames.map((f) => sample(f, input.width, input.height, opt))
   const scales = seq.map((q) => q.scale).filter(Boolean)
   if (!scales.length) throw new Error(errorText.hidden)

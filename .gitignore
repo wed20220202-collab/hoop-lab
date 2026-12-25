@@ -13,3 +13,4 @@ playwright-report/
 *.log
 public/wasm/
 public/licenses.txt
+public/models/pose_landmarker_full.task

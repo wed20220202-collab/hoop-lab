@@ -1,10 +1,14 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision'
 import { redact } from './math'
 
-export async function createEngine(base: string, video: boolean, moduleWorker: boolean) {
+export async function createEngine(base: string, video: boolean, moduleWorker: boolean, full = false) {
   const files = await FilesetResolver.forVisionTasks(base + 'wasm', moduleWorker)
   const model = await PoseLandmarker.createFromOptions(files, {
-    baseOptions: { modelAssetPath: base + 'models/pose_landmarker_lite.task', delegate: 'CPU' },
+    baseOptions: {
+      modelAssetPath:
+        base + (full ? 'models/pose_landmarker_full.task' : 'models/pose_landmarker_lite.task'),
+      delegate: 'CPU',
+    },
     runningMode: video ? 'VIDEO' : 'IMAGE',
     numPoses: 2,
     minPoseDetectionConfidence: 0.5,

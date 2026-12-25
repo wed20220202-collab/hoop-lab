@@ -80,6 +80,7 @@ function CalculatedResults({
   const comparable = [...facts.rows.filter((r) => r.previous != null && r.delta != null), ...deviceOnly]
   const timing = facts.rows.find((r) => r.key === 'timing')
   const point = referencePoint(analysis)
+  const sideShot = analysis.detail?.sideShot
   return (
     <section className="card stack coach-facts">
       <div className="row justify-between">
@@ -106,11 +107,19 @@ function CalculatedResults({
           正面の膝角度は画面上での左右の見え方です。膝の曲げ伸ばしの深さは真横から確認してください。
         </small>
       )}
-      {analysis.detail?.sideShot && (
+      {sideShot && (
         <p className="muted">
-          {analysis.detail.sideShot.torsoVerified
+          {sideShot.torsoVerified
             ? '肩と腰は元の映像と左右反転した映像で照合しました。角度は画面上の推定値です。'
             : '肩と腰の位置を反転映像で確認できません。体幹の角度は参考値です。骨格の位置を確認してください。'}
+        </p>
+      )}
+      {sideShot?.version === 3 && (
+        <p className={sideShot.armVerified ? 'muted' : 'ps-warning'}>
+          {!sideShot.torsoVerified && '角度は画面上の推定値です。'}「{point}」で
+          {sideShot.armVerified
+            ? '映像の向きを変えて肩・肘・手首の位置を再確認しました。'
+            : '肩・肘・手首の位置を再確認できなかったため、元の推定値を表示しています。映像と骨格を見比べてください。'}
         </p>
       )}
       {analysis.confidence < 0.8 && (
@@ -166,17 +175,19 @@ function CalculatedResults({
                   これらは見比べるための暫定的な目安で、測定精度を保証する値ではありません。
                 </p>
                 <p>
-                  前回か今回の検出の目安が0.8未満、または肩と腰の照合に失敗した場合も、角度差の判定を保留します。時間や移動幅は対象外です。
+                  前回か今回の検出の目安が0.8未満、または
+                  {sideShot?.version === 3 ? '体幹や腕' : '肩と腰'}
+                  の照合に失敗した場合も、角度差の判定を保留します。時間や移動幅は対象外です。
                 </p>
               </details>
             </div>
           )}
-          {(previous.confidence < 0.8 || previous.detail?.sideShot?.torsoVerified === false) && (
+          {unreliable(previous) && (
             <p className="ps-warning">
               前回の骨格には確認が必要な箇所があります。前回差は参考値として扱ってください。
             </p>
           )}
-          {analysis.detail?.sideShot && (
+          {sideShot && (
             <p className="muted">
               撮影距離や開始時の構えが違うと比較に影響します。セットと腕の伸びが映像に合っているか確認してください。
             </p>

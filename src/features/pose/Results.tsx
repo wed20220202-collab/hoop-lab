@@ -436,7 +436,11 @@ export default function Results({ analysis: a, history, compare, media, flipped,
                 {d.phases.some((p) => p.label === 'リリース推定') &&
                   'リリース推定は、肘の伸びが止まる付近の目安です。ボールが手を離れる瞬間とはずれることがあります。'}
                 {!prior &&
-                  candidates.some((item) => item.detail?.kind === 'video' && !item.detail.sideShot) &&
+                  candidates.some(
+                    (item) =>
+                      item.detail?.kind === 'video' &&
+                      item.detail.sideShot?.version !== d.sideShot?.version,
+                  ) &&
                   '以前の計測方式の記録は比較から除きました。新しい方式で2本測ると前回差を確認できます。'}
               </p>
             )}

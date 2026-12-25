@@ -8,7 +8,7 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import { award, db, storageError, toast, type Analysis } from '../../database'
-import { clamp, round, type Options } from './math'
+import { clamp, round, shoot, type Options } from './math'
 import { badImage, badVideo, maxClip, scan, type Source } from './media'
 import { draw } from './overlay'
 import { guidance } from './guidance'
@@ -188,7 +188,10 @@ export default function Review({
         <div className="stack" role="status">
           <div className="row">
             <LoaderCircle className="ps-spin" size={20} />
-            骨格を検出中　{Math.floor((progress ?? 0) * 100)}%
+            {video && shoot(opt.mode) && opt.direction === 'side' && (progress ?? 0) >= 0.8
+              ? '腕の位置を再確認中'
+              : '骨格を検出中'}
+            　{Math.floor((progress ?? 0) * 100)}%
           </div>
           <progress max={1} value={progress} />
           <button type="button" className="btn secondary" onClick={() => controller.current?.abort()}>

@@ -47,6 +47,34 @@
   color: var(--blue);
   font-weight: 700;
 }
+.coach-interpretation {
+  margin: 10px 0;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.coach-interpretation summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--blue);
+  font-size: 13px;
+  padding-top: 6px;
+}
+.coach-comparison tr[data-angle-policy] td:last-child {
+  color: inherit;
+}
+.coach-comparison tr[data-angle-policy] td:last-child::after {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  content: '測定差';
+}
+.coach-comparison tr[data-angle-policy='hold'] td:last-child::after,
+.coach-comparison tr[data-angle-policy='review'] td:last-child::after {
+  content: '判定保留';
+}
 .coach-privacy {
   display: flex;
   align-items: flex-start;

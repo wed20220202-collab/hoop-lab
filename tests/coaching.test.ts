@@ -43,7 +43,9 @@ describe('コーチの判定とAIの役割分担', () => {
   it('検出が不確かな場合、前回差を数値として残し、自由記述よりも再確認を優先する', () => {
     const low = { ...c, confidence: 0.79 }
     const p = prepareCoach(low)
-    expect(p.context).toEqual(plan.context)
+    expect(p.context.changes).toHaveLength(4)
+    expect(p.context.changes.every((s) => s.includes('再確認まで判定保留'))).toBe(true)
+    expect(JSON.stringify(p.context)).not.toMatch(/[0-9°]|confidence|hand|metrics/)
     const d = p.assemble(answer)
     const point = d.improvements[0]
     expect(point.observation).toContain('参考値')
@@ -68,15 +70,15 @@ describe('コーチの判定とAIの役割分担', () => {
     expect(d.improvements[0].reason).toContain('肘の伸展量は抽出したコマからの推定値')
     expect(JSON.stringify(d)).not.toMatch(/前回差|時間差/)
   })
-  it('Groqは差分の方向と判定だけを受け取る。数値・画像・識別子を渡さない', () => {
+  it('Groqには小差の方向を渡さず、判定だけを送る。数値・画像・識別子を渡さない', () => {
     expect(plan.context.findings).toEqual([
       '体幹は鉛直と一致',
       '肩の線は水平と差あり',
       '両膝の投影角は同じ',
     ])
     expect(plan.context.changes).toEqual([
-      '左膝（投影）は増加',
-      '右膝（投影）は減少',
+      '左膝（投影）は検出誤差を考慮して判定保留',
+      '右膝（投影）は検出誤差を考慮して判定保留',
       '体幹と鉛直の差は減少',
       '肩と水平の差は増加',
     ])
@@ -89,7 +91,9 @@ describe('コーチの判定とAIの役割分担', () => {
     expect(d.summary).toContain(comparison)
     expect(d.improvements[0]).toMatchObject({
       reason:
-        answer.focus + '前回の構えと今回の構えを見比べると、動き始めの違いを確認しやすくなります。',
+        answer.focus +
+        '前回の構えと今回の構えを見比べると、動き始めの違いを確認しやすくなります。' +
+        coachFacts(c).comparisonNote,
       action: answer.cue,
     })
     const partial = plan.assemble({

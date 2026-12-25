@@ -7,6 +7,7 @@ import { coachFacts, coachKey, metricDelta, signed } from '../coachFacts'
 import { db, fmtDate, storageError, type Analysis } from '../database'
 import { metricInfo, modes, round } from '../features/pose/math'
 import { localChanges, referencePoint, sameReference } from '../features/pose/comparison'
+import { angleLimit, unreliable } from '../features/pose/uncertainty'
 import './coach.css'
 export const endpoint = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') || ''
 export function packageStats(a: Analysis, prev?: Analysis) {
@@ -18,7 +19,15 @@ export function packageStats(a: Analysis, prev?: Analysis) {
     if (prev && prev.at < a.at && sameReference(a, prev) && Number.isFinite(prev.metrics[key]))
       differences[key] = metricDelta(a.metrics[key], prev.metrics[key])
   }
-  return { mode: a.mode, hand: a.hand, metrics, confidence: a.confidence, differences }
+  const uncertain = prev && Object.keys(differences).length > 0 && (unreliable(a) || unreliable(prev))
+  return {
+    mode: a.mode,
+    hand: a.hand,
+    metrics,
+    confidence: a.confidence,
+    differences,
+    ...(uncertain && { comparisonUncertain: true as const }),
+  }
 }
 class CoachError extends Error {
   constructor(response: Response) {
@@ -85,13 +94,17 @@ function CalculatedResults({
           角度の基準時点　{point}（{round(analysis.detail.focus, 2)} 秒）
         </small>
       )}
-      {analysis.mode === 'dribble' && analysis.direction === 'front' && !Number.isFinite(analysis.metrics.elbow) && (
-        <p className="muted">
-          腕が短く映る場合や関節が隠れた場合は、肘の角度と前回差を表示しません。肘を比べたいときはドリブルする手の側から真横で撮影してください。
-        </p>
-      )}
+      {analysis.mode === 'dribble' &&
+        analysis.direction === 'front' &&
+        !Number.isFinite(analysis.metrics.elbow) && (
+          <p className="muted">
+            腕が短く映る場合や関節が隠れた場合は、肘の角度と前回差を表示しません。肘を比べたいときはドリブルする手の側から真横で撮影してください。
+          </p>
+        )}
       {analysis.direction === 'front' && (
-        <small className="muted">正面の膝角度は画面上での左右の見え方です。膝の曲げ伸ばしの深さは真横から確認してください。</small>
+        <small className="muted">
+          正面の膝角度は画面上での左右の見え方です。膝の曲げ伸ばしの深さは真横から確認してください。
+        </small>
       )}
       {analysis.detail?.sideShot && (
         <p className="muted">
@@ -140,6 +153,24 @@ function CalculatedResults({
         <div className="coach-comparison">
           <h3>前回差（今回 − 前回）</h3>
           <p className="muted">比較対象の記録　{fmtDate(previous.at)}</p>
+          {facts.comparisonNote && (
+            <div className="coach-interpretation">
+              <strong>{facts.review ? '骨格を再確認' : '角度差の読み方'}</strong>
+              <p>{facts.comparisonNote}</p>
+              <details>
+                <summary>判定を保留する目安</summary>
+                <p>
+                  前回差の絶対値が、体幹・肩で{angleLimit('trunk')}°、横から見た膝で{angleLimit('knee')}
+                  °、 肘・肘の伸展量・正面の膝で{angleLimit('elbow')}
+                  °以内なら、フォームが変わったかどうかの判定を保留します。
+                  これらは見比べるための暫定的な目安で、測定精度を保証する値ではありません。
+                </p>
+                <p>
+                  前回か今回の検出の目安が0.8未満、または肩と腰の照合に失敗した場合も、角度差の判定を保留します。時間や移動幅は対象外です。
+                </p>
+              </details>
+            </div>
+          )}
           {(previous.confidence < 0.8 || previous.detail?.sideShot?.torsoVerified === false) && (
             <p className="ps-warning">
               前回の骨格には確認が必要な箇所があります。前回差は参考値として扱ってください。
@@ -161,7 +192,7 @@ function CalculatedResults({
             </thead>
             <tbody>
               {comparable.map((r) => (
-                <tr key={r.key}>
+                <tr key={r.key} data-angle-policy={'policy' in r ? r.policy : undefined}>
                   <th scope="row">{r.label}</th>
                   <td>
                     {r.previous}
@@ -198,7 +229,7 @@ function ResponseCard({ data: d }: { data: Feedback }) {
     <div className="stack">
       <h3>AIコーチのコメント · Groq</h3>
       {d.strengths.map((s, i) => (
-        <p key={i}>良かった点　{s}</p>
+        <p key={i}>記録のポイント　{s}</p>
       ))}
       {[...d.improvements]
         .sort((a, b) => a.priority - b.priority)
@@ -333,6 +364,9 @@ function ExternalCoach({
             <p>
               {modes[a.mode]}　{a.hand === 'right' ? '右' : '左'}利き　検出の目安 {a.confidence}
             </p>
+            {input.comparisonUncertain && (
+              <p>比較する骨格の確認が必要という印も送ります。前回の検出値や座標は送りません。</p>
+            )}
             {Object.entries(input.metrics).map(([k, v]) => {
               const m = metricInfo(k, a.hand)
               return (

@@ -1,9 +1,10 @@
 import { allowedMetrics, type CoachInput, type MetricKey } from './coachSchema'
 import { metricDelta, metricInfo } from './features/pose/math'
+import { anglePolicy, unreliable } from './features/pose/uncertainty'
 
 export { metricDelta }
 // Keep legacy feedback in backups, but never mix a previous interpretation with a new report.
-export const coachVersion = 'measured-v11:'
+export const coachVersion = 'measured-v12:'
 export const coachKey = (input: unknown) => coachVersion + JSON.stringify(input)
 export const signed = (value: number) => (value > 0 ? '+' : '') + value
 
@@ -14,12 +15,14 @@ interface Reading {
   value: number
   previous?: number
   delta?: number
+  policy?: ReturnType<typeof anglePolicy>
 }
 
 // Both the device and the Worker use these rules. Axis offsets have no sign.
 // Only the two projected knee angles can be compared across sides.
 export function coachFacts(input: CoachInput) {
   const { metrics: m, hand, differences } = input
+  const review = unreliable(input) || !!input.comparisonUncertain
   const rows: Reading[] = []
   for (const key of allowedMetrics) {
     const value = m[key]
@@ -30,6 +33,7 @@ export function coachFacts(input: CoachInput) {
     if (delta !== undefined) {
       row.previous = metricDelta(value, delta)
       row.delta = metricDelta(value, row.previous)
+      row.policy = anglePolicy(key, row.delta, review)
     }
     rows.push(row)
   }
@@ -38,6 +42,7 @@ export function coachFacts(input: CoachInput) {
   const { leftKnee: left, rightKnee: right, trunk, shoulder, timing } = m
   const kneeGap =
     left !== undefined && right !== undefined ? Math.abs(metricDelta(left, right)) : undefined
+  const gapHeld = kneeGap != null && anglePolicy('leftKnee', kneeGap, unreliable(input)) !== 'measured'
   const current: string[] = []
   if (trunk !== undefined)
     current.push(trunk === 0 ? '体幹は鉛直と一致（0°）。' : '体幹は鉛直から' + trunk + '°。')
@@ -49,7 +54,9 @@ export function coachFacts(input: CoachInput) {
     const relation =
       left === right
         ? '左右は同じ角度です。'
-        : (left > right ? '左膝' : '右膝') + 'のほうが画面上では伸びています。'
+        : gapHeld
+          ? '検出誤差を考慮し、どちらが伸びているかは判定を保留します。'
+          : (left > right ? '左膝' : '右膝') + 'のほうが画面上では伸びています。'
     current.push('膝の投影角は左' + left + '°、右' + right + '°（左右差' + kneeGap + '°）。' + relation)
   } else if (left !== undefined || right !== undefined) {
     current.push(
@@ -71,5 +78,23 @@ export function coachFacts(input: CoachInput) {
           : (timing > 0 ? '膝' : '腕') + 'の伸展速度のピークが' + Math.abs(timing) + ' ms先です。'),
     )
   const summary = current.join('')
-  return { summary, comparison, rows, kneeGap }
+  const held = changes.filter((r) => r.policy === 'hold')
+  const hasAngles = changes.some((r) => r.policy != null)
+  const comparisonNote = !hasAngles
+    ? ''
+    : review
+      ? '前回か今回の骨格に不確かな箇所があり、角度の前回差はすべて判定保留です。検出のずれがないか映像で確認しましょう。'
+      : held.length
+        ? (held.length === changes.filter((r) => r.policy).length
+            ? 'すべての角度の前回差'
+            : held
+                .map((r) => (r.key === 'shoulder' ? '肩' : r.key === 'trunk' ? '体幹' : r.label))
+                .join('・') + 'の前回差') +
+          'は検出誤差を考慮して判定保留です。数値だけではフォームの良し悪しは分かりません。'
+        : '角度の前回差は画面上の測定値です。差の大小や符号だけではフォームの良し悪しは分かりません。'
+  const gapNote =
+    gapHeld && kneeGap !== 0
+      ? '今回の膝の左右差は検出誤差の影響を受けるため、左右の曲げ方の判定を保留します。'
+      : ''
+  return { summary, comparison, rows, kneeGap, gapHeld, comparisonNote, gapNote, review }
 }

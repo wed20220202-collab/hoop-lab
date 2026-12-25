@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { coachFacts, metricDelta } from '../../src/coachFacts'
 import { feedbackSchema, type CoachInput, type Feedback } from '../../src/coachSchema'
 import { modes } from '../../src/features/pose/math'
+import { anglePolicy } from '../../src/features/pose/uncertainty'
 
 type Drill = Feedback['recommendedDrills'][number]
 type Topic = {
@@ -98,6 +99,7 @@ function coachPrompt(mode: CoachInput['mode'], timed: boolean) {
       : '測定項目にある関節や姿勢の見返し方を提案します。計測していない動作のタイミングを推測しません。'
   return `あなたは学生バスケットボール選手を指導する親しみやすいコーチです。初心者にも理解できる日本語を使います。
 プログラムの判定は確定済みで、本人に別途表示されます。あなたは結果の読み方の説明と軽い練習の提案だけを担当します。
+判定保留の項目は骨格検出の誤差でも説明できます。増減、実際の変化、左右の優劣や矯正の必要性を推測せず、同じ場面を撮り直す方法を提案します。どの差についても、上達や悪化を断定しません。
 topicsには今回の測定項目に対応した解説の候補があります。findingsとchangesをもとに、最も役立つ解説を一つ選んでfocusにそのまま入れます。changesに項目があれば前回差を説明する候補を優先します。
 結果の読み方を「【watch】を見比べると、【purpose】を確認しやすくなります。」という一文で説明します。watchには映像のどこを見るか、purposeには何が分かるかを書きます。両方とも短い名詞句のみ。例はwatch「構えた瞬間のつま先の向き」、purpose「動き出しやすい足の置き方」。同じことを繰り返さず、選手が試せる具体的な内容にします。
 watchとpurposeは「確認」「把握」のような動作で終わらず、「位置」「向き」「変化」「違い」など観察できる対象で終わります。
@@ -118,6 +120,12 @@ function teachingLine(text: string, kind: 'phrase' | 'cue', fallback: string) {
       : clean
   if (!/^[ぁ-んァ-ヶー一-龠々、]{3,80}$/u.test(s)) return fallback
   const checked = s.replace(/左右の|前回の|今回の|角度|高さ|速度|一緒に|一歩/g, '')
+  if (
+    /良|上達|向上|進歩|成長|上手|うまく|よくな|よくする|よくでき|よい|いい|きれい|綺麗|優れ|劣|悪化|後退|退化|修正|乱れ|きちんと|欠点|問題|課題|変わった|変化した|変化して|変わって|変わら|高まった|整った|近づいた/.test(
+      checked,
+    )
+  )
+    return fallback
   if (/[〇零一二三四五六七八九十百千万度前後左右斜秒率痛怪薬病傷治]/u.test(checked)) return fallback
   if (
     /角|傾|偏|鉛直|垂直|水平|直立|伸びて|曲がっ|不安|安定|重心|体重|荷重|揃っ|そろっ|同じだ|不足|過ぎ|すぎ|改善|悪|弱|強い|大き|小さ|増|減|必ず|確実|絶対|理想|危険|負担|成功|失敗|べき|無理|故障|診断|よりも|すでに|高い|低い/.test(
@@ -162,7 +170,7 @@ function comparisonReadings(input: CoachInput): Topic['explanations'] | undefine
   if (mode === 'free' && d.elbow !== undefined)
     return [
       'フリースローでは、映像を止める瞬間によって肘の角度が変わります。前回と同じ動作の場面を選ぶと比べやすくなります。',
-      '肘の前回差は、肘の開きが前回からどれだけ変わったかを示します。フリースローの成否はこの数値だけでは分かりません。',
+      '肘の前回差は画面に映った角度の差です。フリースローの成否はこの数値だけでは分かりません。',
     ]
   if (mode === 'shot' && d.elbow !== undefined)
     return [
@@ -172,7 +180,7 @@ function comparisonReadings(input: CoachInput): Topic['explanations'] | undefine
   if (mode === 'dribble' && d.elbow !== undefined)
     return [
       'ドリブル中の肘の角度は手を押し下げるときと戻すときで変わります。前回と同じ場面で比べましょう。',
-      '肘の前回差は腕の開きの変化です。肘の角度からボールの高さや床に触れた瞬間を判断することはできません。',
+      '肘の前回差は画面上の測定値の差です。肘の角度からボールの高さや床に触れた瞬間を判断することはできません。',
     ]
   if (mode === 'jump' && d.knee !== undefined)
     return [
@@ -223,7 +231,8 @@ export function prepareCoach(input: CoachInput) {
       ].filter(Boolean)
     : []
   // This threshold only changes review guidance. Visibility is not angular accuracy.
-  const recheck = input.confidence < 0.8
+  const recheck = facts.review
+  const held = rows.some((r) => r.policy === 'hold')
   const motionNote = estimates.length
     ? estimates.join('・') + 'は抽出したコマからの推定値です。ボールが手を離れた瞬間は判定できません。'
     : ''
@@ -234,15 +243,22 @@ export function prepareCoach(input: CoachInput) {
       timing: hasTimingChange,
       label: '前回との比較',
       reading: changeText,
-      explanations: comparisonReadings(input) ?? [
-        kneeGap !== undefined &&
-        (input.differences.leftKnee !== undefined || input.differences.rightKnee !== undefined)
-          ? '膝の左右差は今の両膝を比べた値です。前回差では、同じ膝が前回からどれだけ変わったかを見ます。'
-          : '前回差は同じ項目を時間をおいて比べた値です。今回の姿勢そのものは「今回」の欄で確認できます。',
-        '前回差のプラスは値が増えたこと、マイナスは減ったことを表します。上達したかどうかは、符号だけでは決まりません。',
-      ],
+      explanations:
+        comparisonReadings(input) ??
+        (held || (recheck && facts.comparisonNote)
+          ? [
+              '撮影距離や関節の見え方が違うだけでも、画面上の角度は変わります。同じ場所から撮って比べましょう。',
+              '同じ動きでも、映像を止める瞬間がずれると角度が変わります。前回と今回の動作の時点をそろえましょう。',
+            ]
+          : [
+              kneeGap !== undefined &&
+              (input.differences.leftKnee !== undefined || input.differences.rightKnee !== undefined)
+                ? '膝の左右差は今の両膝を比べた値です。前回差では、同じ膝が前回からどれだけ変わったかを見ます。'
+                : '前回差は同じ項目を時間をおいて比べた値です。今回の姿勢そのものは「今回」の欄で確認できます。',
+              '前回差のプラスは値が増えたこと、マイナスは減ったことを表します。上達したかどうかは、符号だけでは決まりません。',
+            ]),
       watch: hasTimingChange ? '腕と膝が伸びる場面' : '前回と今回の同じ場面',
-      purpose: hasTimingChange ? '動きのつながり' : '構えの変化',
+      purpose: hasTimingChange ? '動きのつながり' : '骨格の点と関節の位置',
       action: '前回と同じ位置にカメラを置き、動きの同じ場面で止めてみよう。',
     })
   if (kneeGap !== undefined)
@@ -321,12 +337,38 @@ export function prepareCoach(input: CoachInput) {
   const changes = rows.flatMap((r) =>
     r.delta === undefined
       ? []
-      : [r.label + (r.delta === 0 ? 'は同じ' : r.delta > 0 ? 'は増加' : 'は減少')],
+      : [
+          r.label +
+            (r.policy === 'review'
+              ? 'は骨格の再確認まで判定保留'
+              : r.policy === 'hold'
+                ? 'は検出誤差を考慮して判定保留'
+                : r.delta === 0
+                  ? 'は同じ'
+                  : r.delta > 0
+                    ? 'は増加'
+                    : 'は減少'),
+        ],
   )
   const findings = [
-    m.trunk !== undefined && (m.trunk === 0 ? '体幹は鉛直と一致' : '体幹は鉛直と差あり'),
-    m.shoulder !== undefined && (m.shoulder === 0 ? '肩の線は水平' : '肩の線は水平と差あり'),
-    kneeGap !== undefined && (kneeGap === 0 ? '両膝の投影角は同じ' : '両膝の投影角に差あり'),
+    m.trunk !== undefined &&
+      (m.trunk === 0
+        ? '体幹は鉛直と一致'
+        : anglePolicy('trunk', m.trunk) === 'hold'
+          ? '体幹と鉛直の差は判定保留'
+          : '体幹は鉛直と差あり'),
+    m.shoulder !== undefined &&
+      (m.shoulder === 0
+        ? '肩の線は水平'
+        : anglePolicy('shoulder', m.shoulder) === 'hold'
+          ? '肩と水平の差は判定保留'
+          : '肩の線は水平と差あり'),
+    kneeGap !== undefined &&
+      (kneeGap === 0
+        ? '両膝の投影角は同じ'
+        : facts.gapHeld
+          ? '膝の左右差は判定保留'
+          : '両膝の投影角に差あり'),
     m.timing !== undefined &&
       (m.timing === 0 ? '腕と膝のピークは同時' : m.timing > 0 ? '膝のピークが先' : '腕のピークが先'),
   ].filter(Boolean)
@@ -351,10 +393,13 @@ export function prepareCoach(input: CoachInput) {
     // Read watch and purpose together. An apparent asymmetry can be implied
     // across two phrases, even if neither fragment asserts it on its own.
     const impliesAsymmetry = (text: string) =>
-      kneeGap === 0 &&
+      facts.gapHeld &&
       /左右|左膝|右膝|両脚|両足|膝|ひざ/.test(text) &&
       /違|差|異な|ずれ|ズレ|ばらつき|不均等/.test(text)
-    const equalCue = '画面上で両膝が同じ角度に見える場面を止めて、足先の向きも見返してみよう。'
+    const equalCue =
+      kneeGap === 0
+        ? '画面上で両膝が同じ角度に見える場面を止めて、足先の向きも見返してみよう。'
+        : '正面で映像を止めて、膝の骨格の点が実際の位置と重なるか見てみよう。'
     // A side view tracks arm vs knee on the same side, never left vs right.
     // Guard each generated fragment, even if another fragment was valid.
     const relevant = (s: string, needBoth = false) => {
@@ -378,22 +423,36 @@ export function prepareCoach(input: CoachInput) {
       ? '映像をゆっくり再生し、腕と膝がそれぞれ最も速く伸びる場面を見比べてみよう。'
       : topic.action
     const reason = impliesAsymmetry(watch + purpose)
-      ? '今回は画面上で両膝が同じ角度に見えます。足先の向きも一緒に確認してみましょう。'
+      ? '膝と足先の位置を元の映像で一緒に確認してみましょう。'
       : watch === purpose
         ? watch + 'を見比べるときは、カメラの位置と映像を止めるタイミングを同じにしてみよう。'
         : watch + 'を見比べると、' + purpose + 'を確認しやすくなります。'
     const prefix = recheck
-      ? '骨格の検出が不確かなため参考値です。'
+      ? input.confidence < 0.8
+        ? '骨格の検出が不確かなため参考値です。'
+        : '比較する骨格が不確かなため前回差は参考値です。'
       : estimates.length
         ? '映像からの推定値です。'
         : ''
     const current = prefix + facts.summary
     const summary = current + (comparison ? ' 前回差（今回 − 前回）　' + comparison + '。' : '')
+    const note = facts.comparisonNote + facts.gapNote
+    // Keep all numerical observations and the uncertainty message even when
+    // a full summary would exceed the bounded response format.
+    const explanation = recheck
+      ? facts.comparisonNote
+        ? ''
+        : comparison
+          ? '前回差は検出のずれでも生じます。映像でも確認しましょう。'
+          : '関節の検出が不確かなため、今回は数値だけでフォームを判断できません。'
+      : answer.focus + reason
+    const fullReason = explanation + note + motionNote
     // Keep arithmetic available but do not interpret an uncertain track as a change
     // in technique. Only the menu choice, never free text, is used in that case.
     const review = '骨格の点が実際の関節に重なっているか、映像を止めて見てみよう。'
     return feedbackSchema.parse({
-      summary: summary.length <= 380 ? summary : current,
+      summary:
+        (summary + note).length <= 380 ? summary + note : summary.length <= 380 ? summary : current,
       strengths: [
         recheck
           ? '見返すための記録が残せました。まず映像と骨格を照らし合わせましょう。'
@@ -411,11 +470,7 @@ export function prepareCoach(input: CoachInput) {
               ? prefix + '前回差（今回 − 前回）　' + comparison
               : current
             : observation,
-          reason: recheck
-            ? (comparison
-                ? '前回差は検出のずれでも生じます。フォームが変わったかどうかは、映像でも確認しましょう。'
-                : '関節の検出が不確かなため、今回は数値だけでフォームを判断できません。') + motionNote
-            : answer.focus + reason + motionNote,
+          reason: fullReason.length <= 380 ? fullReason : note + motionNote,
           action: recheck
             ? review
             : impliesAsymmetry(answer.cue)

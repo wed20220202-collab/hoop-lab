@@ -1,27 +1,39 @@
-import { formatValue, labelOf, metricDelta, metricInfo, shoot, type Metrics, type Options } from './math'
+import type { Analysis } from '../../database'
+import { sameReference } from './comparison'
+import { labelOf, metricDelta, metricInfo, shoot, type Metrics, type Options } from './math'
+import { angleLimit, anglePolicy, unreliable } from './uncertainty'
+
 type Reading = Options & { metrics: Metrics; confidence?: number }
-export function difference(now: Reading, old?: Reading) {
+
+export function manualDelta(now: Analysis, old: Analysis, key: string) {
+  if (!sameReference(now, old)) return
+  const delta = metricDelta(now.metrics[key], old.metrics[key])
+  if (!Number.isFinite(delta)) return
+  const policy = anglePolicy(key, delta, unreliable(now) || unreliable(old))
+  return { delta, policy }
+}
+
+export function difference(now: Analysis, old?: Analysis, selected?: string) {
   if (!old) return ''
-  for (const key of [
-    'extension',
-    'timing',
-    'hipRange',
-    'widthRatio',
-    'wristHeight',
-    'knee',
-    'elbow',
-    'trunk',
-  ]) {
-    const diff = metricDelta(now.metrics[key], old.metrics[key])
-    if (!Number.isFinite(diff)) continue
-    return (
-      metricInfo(key, now.hand).label +
-      (diff === 0
-        ? 'は比較した記録と同じです。'
-        : 'の差は ' + (diff > 0 ? '+' : '') + formatValue(key, diff, now.hand) + ' です。')
+  const key =
+    selected ??
+    Object.keys(now.metrics).find(
+      (k) => Number.isFinite(now.metrics[k]) && Number.isFinite(old.metrics[k]),
     )
-  }
-  return ''
+  if (!key) return ''
+  const result = manualDelta(now, old, key)
+  if (!result) return ''
+  const { delta, policy } = result
+  const { label, unit } = metricInfo(key, now.hand)
+  const value =
+    label + 'の差は ' + (delta > 0 ? '+' : '') + delta + (unit === '%' ? ' pt' : unit) + ' です。'
+  if (policy === 'review')
+    return (
+      value + '骨格の検出が不確かなため、判定を保留します。両方の映像で関節の位置を確認してください。'
+    )
+  if (policy === 'hold')
+    return value + '差が' + angleLimit(key) + '°以内のため、検出誤差を考慮して判定を保留します。'
+  return policy === 'measured' ? value + 'この差だけではフォームの良し悪しは判断できません。' : value
 }
 // Prompts invite replay or repeated observations, not biomechanical grading.
 // Coaching context: https://about.fiba.basketball/en/wabc-coaching-development-project

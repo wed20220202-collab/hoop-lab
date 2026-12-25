@@ -23,9 +23,12 @@ export const inputSchema = z
     hand: z.enum(['left', 'right']),
     metrics: stats.refine((x) => Object.keys(x).length > 0),
     confidence: z.number().min(0).max(1),
+    // Older clients omit the flag. Never accept arbitrary text or prior records.
+    comparisonUncertain: z.literal(true).optional(),
     differences: z.partialRecord(stats.keyof(), z.number().min(-120000).max(120000)),
   })
-  .refine(({ metrics, differences }) => {
+  .refine(({ metrics, differences, comparisonUncertain }) => {
+    if (comparisonUncertain && !allowedMetrics.some((k) => differences[k] !== undefined)) return false
     for (const key of allowedMetrics) {
       const now = metrics[key],
         delta = differences[key]

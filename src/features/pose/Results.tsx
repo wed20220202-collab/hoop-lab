@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { award, fmtDate, type Analysis } from '../../database'
 import { Coach } from '../../components/Coach'
-import { difference, guidance } from './guidance'
+import { difference, guidance, manualDelta } from './guidance'
 import { previousAnalysis, sameReference } from './comparison'
 import { draw } from './overlay'
 import {
@@ -118,7 +118,22 @@ function Pane({
       reference: view === 'ghost' ? comparison : undefined,
       refAspect: ghost ? ghost.width / ghost.height : undefined,
     })
-  }, [frame, view, mirror, joint, cue, d, small, t, comparison, ghost, aligned, analysis.hand, analysis.mode, analysis.direction])
+  }, [
+    frame,
+    view,
+    mirror,
+    joint,
+    cue,
+    d,
+    small,
+    t,
+    comparison,
+    ghost,
+    aligned,
+    analysis.hand,
+    analysis.mode,
+    analysis.direction,
+  ])
   return (
     <div className="ps-pane">
       <div className="ps-stage" style={{ aspectRatio: ratio, maxWidth: ratio * 53 + 'svh' }}>
@@ -203,20 +218,24 @@ function Note({ a }: { a: Analysis }) {
 
 export default function Results({ analysis: a, history, compare, media, flipped, onReset }: Props) {
   const d = a.detail
-  const available = history.filter(
+  const matching = history.filter(
     (item) =>
       item.id !== a.id && item.mode === a.mode && item.direction === a.direction && item.hand === a.hand,
   )
-  const candidates = available.filter((item) => item.at < a.at)
+  // Keep side-by-side viewing for older recordings. Only comparable
+  // observations can receive delta labels or equality marks.
+  const available = matching
+  const candidates = matching.filter((item) => item.at < a.at)
   const prior = previousAnalysis(a, candidates)
   const [otherId, setOtherId] = useState(compare)
+  const requested = available.find((item) => item.id === otherId)
   const previous =
-    available.find((item) => item.id === otherId) ??
+    requested ??
     prior ??
     candidates.find((item) => item.detail?.kind === d?.kind) ??
     candidates[0] ??
     available[0]
-  const [view, setView] = useState<View>(compare && previous ? 'compare' : 'skeleton')
+  const [view, setView] = useState<View>(requested ? 'compare' : 'skeleton')
   const [mirror, setMirror] = useState(flipped)
   const [zoom, setZoom] = useState(false)
   const [error, setError] = useState('')
@@ -228,6 +247,7 @@ export default function Results({ analysis: a, history, compare, media, flipped,
   const player = usePlayer(d?.start ?? 0, d?.end ?? 0, d?.focus ?? 0, setError)
   const stage = useRef<HTMLDivElement>(null)
   const comparing = !!previous && (view === 'compare' || view === 'split' || view === 'ghost')
+  const comparable = comparing && sameReference(a, previous)
   const progress = video && d.end > d.start ? clamp((player.t - d.start) / (d.end - d.start), 0, 1) : 0
   const metrics = Object.entries(a.metrics)
   const baseline = previous?.metrics
@@ -383,9 +403,9 @@ export default function Results({ analysis: a, history, compare, media, flipped,
                   </label>
                   {comparing && (
                     <p className="ps-small">
-                      {sameReference(a, previous)
-                        ? difference(a, previous)
-                        : '計測方式・撮影の種類・動作の時点が異なる記録は前回差の計算に使いません。'}
+                      {comparable
+                        ? difference(a, previous, selected)
+                        : '計測方式・撮影の種類・動作の時点が違うので、差は判定しません。'}
                       {previous.id !== prior?.id && '手動比較とコーチの前回差は別です。'}
                       {view === 'ghost'
                         ? '青の破線が比較対象です。腰を基準に揃えます。'
@@ -463,15 +483,23 @@ export default function Results({ analysis: a, history, compare, media, flipped,
           )}
           <div className="ps-metrics">
             {comparing && (
-              <div className="ps-between ps-small">
-                <span>項目</span>
-                <span>今回　/　比較対象</span>
-              </div>
+              <>
+                <p className="ps-small">
+                  {comparable
+                    ? '小さな角度差は骨格の検出誤差でも生じるため、判定を保留します。差の大きさや符号だけでフォームの良し悪しは判断できません。'
+                    : '計測条件が異なるため、数値は参考表示です。'}
+                </p>
+                <div className="ps-between ps-small">
+                  <span>項目</span>
+                  <span>今回　/　比較対象</span>
+                </div>
+              </>
             )}
             {metrics.map(([k, n]) => {
               const info = metricInfo(k, a.hand)
               const before = baseline?.[k]
-              const stable = comparing && before != null && n === before
+              const policy = comparing ? manualDelta(a, previous, k)?.policy : undefined
+              const stable = comparable && info.unit !== '°' && before != null && n === before
               return (
                 <button
                   key={k}
@@ -492,6 +520,12 @@ export default function Results({ analysis: a, history, compare, media, flipped,
                   {comparing && (
                     <span className="ps-delta">
                       {before != null ? formatValue(k, before, a.hand) : '未計測'}
+                      {(policy === 'hold' || policy === 'review') && (
+                        <small>
+                          <br />
+                          {policy === 'hold' ? '判定保留' : '骨格要確認'}
+                        </small>
+                      )}
                     </span>
                   )}
                   {!!d?.frames.length && <ChevronRight size={15} />}

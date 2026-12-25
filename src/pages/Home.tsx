@@ -19,12 +19,23 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { type Profile, db, award, type EventName, points } from '../database'
-import { coachVersion } from '../coachFacts'
+import {
+  type Analysis,
+  type CachedFeedback,
+  type Profile,
+  db,
+  award,
+  type EventName,
+  points,
+} from '../database'
+import { coachKey } from '../coachFacts'
+import { inputSchema } from '../coachSchema'
+import { packageStats } from '../components/Coach'
 import { Count, HistoryChart, Level, useStats } from '../components/Stats'
 import { drills } from '../features/training/data'
 import { goals } from '../components/Registration'
 import { modes, metricInfo } from '../features/pose/math'
+import { previousAnalysis } from '../features/pose/comparison'
 import { guidance } from '../features/pose/guidance'
 const tips = [
   'ゴールに近い側の足で踏み切るなど、レイアップには複数のステップがあります。左右の違いを観察してみよう。',
@@ -40,12 +51,20 @@ const missions: [EventName, string, string][] = [
   ['scan', 'フォームを分析する', '/scan'],
   ['quiz', 'バスケIQに挑戦する', '/learn/quiz'],
 ]
+export function matchesHomeFeedback(saved: Pick<CachedFeedback, 'id' | 'key'>, analyses: Analysis[]) {
+  const latest = analyses[0]
+  if (!latest || saved.id !== latest.id) return false
+  // Deleting an earlier recording can change the comparison without changing the latest ID.
+  const input = packageStats(latest, previousAnalysis(latest, analyses))
+  return saved.key === coachKey(input) && inputSchema.safeParse(input).success
+}
+
 export default function Home({ profile }: { profile: Profile }) {
   const d = useStats(),
     latest = d?.analyses[0]
   const saved = useLiveQuery(() => (latest ? db.aiFeedback.get(latest.id) : undefined), [latest?.id])
-  const ai = saved && saved.id === latest?.id && saved.key.startsWith(coachVersion) ? saved : null
   if (!d) return null
+  const ai = saved && matchesHomeFeedback(saved, d.analyses) ? saved : null
   const done = (event: EventName) =>
     d.daily.some((x) => x.event === event || (event === 'quiz' && x.event === 'review'))
   const drill =

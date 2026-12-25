@@ -7,7 +7,7 @@ import { inputSchema } from '../src/coachSchema'
 import { Coach, packageStats } from '../src/components/Coach'
 import { db, guest, type Analysis } from '../src/database'
 import { makeBackup, parseBackup, restore, wipe } from '../src/database/transfer'
-import { manualDelta } from '../src/features/pose/guidance'
+import { manualDelta, difference, guidance } from '../src/features/pose/guidance'
 import type { PoseDetail } from '../src/features/pose/math'
 
 const legacy = { version: 2, torsoVerified: true } as const
@@ -40,10 +40,54 @@ function shot(at: number, sideShot: PoseDetail['sideShot']): Analysis {
 }
 
 describe('横からのシュートでの腕の照合', () => {
+  it('時間差の確認方法が異なる履歴でも、同じ基準の角度は比較できる', () => {
+    const now = shot(2, { ...checked, timingChecked: true })
+    const prior = shot(1, checked)
+    now.metrics.timing = 0
+    prior.metrics.timing = 83
+    expect(manualDelta(now, prior, 'timing')).toBeUndefined()
+    expect(manualDelta(prior, now, 'timing')).toBeUndefined()
+    expect(difference(now, prior, 'timing')).toContain('確認方法')
+    const sent = inputSchema.parse(packageStats(now, prior))
+    expect(sent.differences).toEqual({ elbow: 30, trunk: 0 })
+    expect(sent.metrics.timing).toBe(0)
+    const markup = renderToStaticMarkup(createElement(Coach, { analysis: now, previous: prior }))
+    expect(markup).toContain('時間差の確認方法が異なる')
+    const rechecked = shot(1, { ...checked, timingChecked: true })
+    rechecked.metrics.timing = 83
+    expect(packageStats(now, rechecked).differences.timing).toBe(-83)
+    expect(manualDelta(now, rechecked, 'timing')?.delta).toBe(-83)
+  })
+  it('計測できない時間差を同時や局面の欠測と混同しない', () => {
+    const prior = shot(1, checked)
+    const now = shot(2, checked)
+    prior.metrics.extension = 50
+    now.metrics.extension = 55
+    now.metrics.timing = 0
+    const sent = inputSchema.parse(packageStats(now, prior))
+    expect(sent.metrics.timing).toBe(0)
+    expect(sent.differences).not.toHaveProperty('timing')
+    expect(difference(now, prior, 'timing')).toContain('比較対象')
+    expect(guidance(prior, true).advice).toContain('判定を保留')
+    expect(guidance(prior, true).next).not.toContain('区切り')
+    expect(guidance(now, true).advice).toContain('ほぼ同時')
+    prior.confidence = 0.76
+    expect(renderToStaticMarkup(createElement(Coach, { analysis: prior }))).toContain(
+      'ピーク時間差は表示しません',
+    )
+    expect(renderToStaticMarkup(createElement(Coach, { analysis: now }))).not.toContain(
+      'ピーク時間差は表示しません',
+    )
+  })
   it('旧方式と再確認の成否を復元し、再確認の結果を欠いた新方式は受け付けない', async () => {
     await wipe()
     await db.profiles.put(guest)
-    const shots = [shot(1, legacy), shot(2, checked), shot(3, fallback)]
+    const shots = [
+      shot(1, legacy),
+      shot(2, checked),
+      shot(3, fallback),
+      shot(4, { ...checked, timingChecked: true }),
+    ]
     await db.formAnalyses.bulkAdd(shots)
     const backup = await makeBackup()
     await restore(parseBackup(backup))

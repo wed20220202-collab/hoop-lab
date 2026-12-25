@@ -19,6 +19,16 @@ export function sameReference(a: Analysis, b: Analysis) {
   )
 }
 
+// The peak timing reliability check does not change the reference angle.
+// Preserve the other comparisons when only the timing policy differs.
+export function comparableMetric(a: Analysis, b: Analysis, key: string) {
+  if (!sameReference(a, b)) return false
+  if (key !== 'timing') return true
+  const checked = ({ detail }: Analysis) =>
+    detail?.sideShot?.version === 3 && detail.sideShot.timingChecked === true
+  return checked(a) === checked(b)
+}
+
 // The manual comparison can point to any compatible recording. The coach
 // always compares with the most recent strictly earlier matching observation.
 export function previousAnalysis(a: Analysis, history: Analysis[]) {

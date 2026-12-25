@@ -11,7 +11,7 @@ export function sampleTimes(start: number, end: number, independentImages = fals
     // Never seek just before the intended frame boundary, e.g. 10/12 s
     // rounded to 0.8333 s can decode the previous frame on a 30 fps clip.
     // Leave the first user-selected time and VIDEO tracking grid intact.
-    const nearest = round(exact, 4)
+    const nearest = i === 0 ? start : round(exact, 4)
     const t = independentImages && i > 0 && nearest < exact - 1e-10
       ? round(nearest + 0.0001, 4)
       : nearest

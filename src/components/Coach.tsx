@@ -6,7 +6,12 @@ import { allowedMetrics, feedbackSchema, inputSchema, type Feedback } from '../c
 import { coachFacts, coachKey, metricDelta, signed } from '../coachFacts'
 import { db, fmtDate, storageError, type Analysis } from '../database'
 import { metricInfo, modes, round } from '../features/pose/math'
-import { localChanges, referencePoint, sameReference } from '../features/pose/comparison'
+import {
+  comparableMetric,
+  localChanges,
+  referencePoint,
+  sameReference,
+} from '../features/pose/comparison'
 import { angleLimit, unreliable } from '../features/pose/uncertainty'
 import './coach.css'
 export const endpoint = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') || ''
@@ -16,7 +21,7 @@ export function packageStats(a: Analysis, prev?: Analysis) {
   for (const key of allowedMetrics) {
     if (!Number.isFinite(a.metrics[key])) continue
     metrics[key] = a.metrics[key]
-    if (prev && prev.at < a.at && sameReference(a, prev) && Number.isFinite(prev.metrics[key]))
+    if (prev && prev.at < a.at && comparableMetric(a, prev, key) && Number.isFinite(prev.metrics[key]))
       differences[key] = metricDelta(a.metrics[key], prev.metrics[key])
   }
   const uncertain = prev && Object.keys(differences).length > 0 && (unreliable(a) || unreliable(prev))
@@ -122,6 +127,20 @@ function CalculatedResults({
             : '肩・肘・手首の位置を再確認できなかったため、元の推定値を表示しています。映像と骨格を見比べてください。'}
         </p>
       )}
+      {sideShot && analysis.metrics.extension != null && !timing && (
+        <p className="ps-warning">
+          腕の位置が不確かなコマがあるため、腕と膝の伸展速度のピーク時間差は表示しません。利き腕が見える側から真横で撮り直してください。
+        </p>
+      )}
+      {timing &&
+        previous &&
+        previous.metrics.timing != null &&
+        sameReference(analysis, previous) &&
+        !comparableMetric(analysis, previous, 'timing') && (
+          <p className="muted">
+            時間差の確認方法が異なるため、この項目の前回差は表示しません。比較するには両方の動画を再解析してください。
+          </p>
+        )}
       {analysis.confidence < 0.8 && (
         <p className="ps-warning">
           検出が不十分なため数値は参考値です。関節を隠さず、明るい場所で撮り直してください。

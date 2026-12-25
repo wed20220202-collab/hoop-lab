@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { armViews, refineArm, restoreArm, type ArmView } from '../src/features/pose/arm'
+import {
+  armViews,
+  recoveryWindows,
+  refineArm,
+  reliableTiming,
+  restoreArm,
+  restoreWindow,
+  type ArmView,
+} from '../src/features/pose/arm'
 import type { Point } from '../src/features/pose/math'
 
 const image = { width: 1000, height: 500 }
@@ -34,6 +42,87 @@ function pose(right = arm()): Point[] {
 }
 
 const views = (a = arm()) => armViews.map(() => a)
+
+describe('伸び上がり中の短い投影の再検出', () => {
+  const short = { ...arm(), wrist: pixel(440, 185) }
+  const observed = { ...arm(), wrist: pixel(450, 150) }
+  const before = { ...observed, wrist: pixel(446, 152) }
+  const after = { ...observed, wrist: pixel(454, 148) }
+  const frames = [before, short, after].map((a, i) => ({ t: i * 0.08, p: pose(a) }))
+  const plan = recoveryWindows(frames, frames[1], 1, 'right', image)!
+  const detail = {
+    ...image,
+    kind: 'video' as const,
+    start: 0,
+    end: 0.2,
+    focus: 0,
+    total: 3,
+    frames,
+    phases: [{ label: 'リリース推定', t: 0.16 }],
+  }
+
+  it('同じコマで両モデルと前後が一致するときだけ実測位置を使う', () => {
+    expect(plan.windows).toHaveLength(5)
+    const best = { ...observed, elbow: pixel(451, 201), wrist: pixel(451, 148) }
+    const result = refineArm(frames[1].p, 'right', image, views(best), views(best), 1, plan)!
+    expect(result[16]).toEqual(best.wrist)
+    expect(result[16]).not.toEqual(plan.expected.wrist)
+    expect(frames[1].p[16]).toEqual(short.wrist)
+    for (let i = 0; i < result.length; i++)
+      if (![12, 14, 16].includes(i)) expect(result[i]).toBe(frames[1].p[i])
+    expect(reliableTiming(detail, frames, 'right')).toBe(false)
+    expect(
+      reliableTiming(
+        { ...detail, frames: [frames[0], { ...frames[1], p: result }, frames[2]] },
+        frames,
+        'right',
+      ),
+    ).toBe(true)
+  })
+  it('基準コマ、片方のモデルだけ、角度や位置が食い違う候補は採用しない', () => {
+    const match = views(observed)
+    const attempt = (other: (ArmView | undefined)[], offset = 1) =>
+      refineArm(frames[1].p, 'right', image, match, other, offset, plan)
+    expect(attempt(match, 0)).toBeUndefined()
+    expect(attempt(match, -1)).toBeUndefined()
+    expect(attempt([observed, observed, undefined, undefined, undefined])).toBeUndefined()
+    expect(attempt(views({ ...observed, shoulder: pixel(380, 200) }))).toBeUndefined()
+    expect(attempt(views({ ...observed, wrist: pixel(420, 150) }))).toBeUndefined()
+    expect(attempt(views({ ...observed, wrist: pixel(450, 151) }))).toBeDefined()
+  })
+  it('未検出、欠けた隣接コマ、連続した短縮、片方だけの短縮では補わない', () => {
+    const change = (n: number, p: Point[]) => frames.map((row, i) => (i === n ? { ...row, p } : row))
+    for (const seq of [
+      frames.slice(0, 2),
+      change(0, pose({ ...observed, wrist: pixel(446, 152, 0.2) })),
+      change(0, pose(short)),
+      change(2, pose(short)),
+      change(1, pose(observed)),
+      [frames[0], frames[1], { ...frames[2], t: 0.31 }],
+    ])
+      expect(recoveryWindows(seq, frames[1], 1, 'right', image)).toBeUndefined()
+    expect(
+      recoveryWindows(frames, { ...frames[1], p: pose(observed) }, 1, 'right', image),
+    ).toBeUndefined()
+  })
+  it('短く見えても前後の角度が同じなら上書きしない', () => {
+    const natural = pose({ ...short, wrist: pixel(450, 175) })
+    const seq = [frames[0], { t: 0.08, p: natural }, frames[2]]
+    const test = recoveryWindows(seq, seq[1], 1, 'right', image)!
+    expect(test).toBeDefined()
+    expect(refineArm(natural, 'right', image, views(observed), views(observed), 1, test)).toBeUndefined()
+  })
+  it('切り出し座標を映像上に戻し、画面外・複数人を排除する', () => {
+    const input = pose(observed),
+      box = { x: 200, y: 20, size: 400 }
+    const got = restoreWindow([input], 'right', box, image)!
+    expect(got.wrist.x).toBeCloseTo(0.38)
+    expect(got.wrist.y).toBeCloseTo(0.28)
+    expect(restoreWindow([input, input], 'right', box, image)).toBeUndefined()
+    expect(restoreWindow([input], 'right', { ...box, x: -500 }, image)).toBeUndefined()
+    expect(input[16]).toEqual(observed.wrist)
+  })
+})
 const wristAt = (x: number) => ({ ...arm(), wrist: pixel(x, 100) })
 
 describe('回転した映像での腕の復元', () => {

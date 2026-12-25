@@ -4,7 +4,7 @@ import { anglePolicy, unreliable } from './features/pose/uncertainty'
 
 export { metricDelta }
 // Keep legacy feedback in backups, but never mix a previous interpretation with a new report.
-export const coachVersion = 'measured-v12:'
+export const coachVersion = 'measured-v15:'
 export const coachKey = (input: unknown) => coachVersion + JSON.stringify(input)
 export const signed = (value: number) => (value > 0 ? '+' : '') + value
 

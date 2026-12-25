@@ -19,6 +19,72 @@ const answer = {
   cue: '構えたときの足の向きに注目してみよう。',
 }
 describe('コーチの判定とAIの役割分担', () => {
+  it.each(['shot', 'free'] as const)('%s の時間差が欠測なら他の話題にも先後を補わない', (mode) => {
+    const p = prepareCoach({
+      ...c,
+      mode,
+      metrics: { elbow: 91, knee: 122, extension: 75 },
+      differences: { elbow: 16, knee: 11, extension: 17 },
+    })
+    for (const focus of p.context.topics) {
+      const practice = p.context.menus[0]
+      const result = p.assemble({
+        focus,
+        practice,
+        watch: '腕と膝の時間差',
+        purpose: '膝が先に伸びる動き',
+        cue: '膝が先に伸びる場面に注目してみよう。',
+      })
+      expect(result.improvements[0].observation).toContain('肘の伸展量 +17°')
+      expect(JSON.stringify(result)).not.toMatch(/時間差|先に伸びる|同時/)
+      const cue = 'つま先に注目してみよう。'
+      const neutral = p.assemble({
+        focus,
+        practice,
+        watch: '腕と膝の動き',
+        purpose: '腕と膝のﾀｲﾐﾝｸﾞ',
+        cue,
+      })
+      expect(neutral.improvements[0].reason).toContain('腕と膝の動きを見比べると')
+      expect(neutral.improvements[0].reason).not.toContain('腕と膝のタイミング')
+      expect(neutral.improvements[0].action).toBe(cue)
+      expect(neutral.recommendedDrills[0].name).toBe(practice)
+    }
+  })
+
+  it.each([-83, 0])('今回だけの時間差 %i ms は残し、前回の時間差や先後を推測しない', (timing) => {
+    const p = prepareCoach({
+      ...c,
+      mode: 'free',
+      metrics: { elbow: 91, knee: 122, extension: 75, timing },
+      differences: { elbow: 16, knee: 11, extension: 17 },
+    })
+    expect(p.context.changes.join()).not.toContain('時間差')
+    for (const focus of p.context.topics) {
+      const result = p.assemble({
+        focus,
+        practice: p.context.menus[0],
+        watch: '前回の腕と膝の時間差',
+        purpose: '膝が先に伸びる動き',
+        cue: '前回の腕と膝の時間差に注目してみよう。',
+      })
+      expect(result.summary).toContain(timing ? '腕の伸展速度のピークが83 ms先' : '同時（0 ms）')
+      expect(result.improvements[0].observation).toContain('肘の伸展量 +17°')
+      expect(JSON.stringify(result)).not.toMatch(/前回の腕と膝の時間差|膝が先に伸びる|前回は腕が/)
+    }
+    const cue = '腕と膝の時間差に注目してみよう。'
+    const current = p.assemble({
+      focus: p.context.topics.find((t) => t.includes('伸ばす速さが最大'))!,
+      practice: p.context.menus[0],
+      watch: '腕と膝が一緒に伸びる瞬間',
+      purpose: '時間差の変化',
+      cue,
+    }).improvements[0]
+    expect(current.observation).toContain('（腕 − 膝） ' + timing + ' ms')
+    expect(current.reason).not.toMatch(/一緒に伸びる|時間差の変化/)
+    expect(current.action).toBe(cue)
+  })
+
   it.each(['shot', 'free'] as const)('%s で時間差と伸展量を採用コマ内の推定として説明する', (mode) => {
     const data = inputSchema.parse({
       ...c,

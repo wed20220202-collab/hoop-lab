@@ -25,7 +25,8 @@ export type PoseDetail = {
   total: number
   // Absent on older results and on modes that do not use the side-shot estimator.
   sideShot?:
-    { version: 2; torsoVerified: boolean } | { version: 3; torsoVerified: boolean; armVerified: boolean }
+    | { version: 2; torsoVerified: boolean }
+    | { version: 3; torsoVerified: boolean; armVerified: boolean; timingChecked?: true }
 }
 export type Metrics = Record<string, number>
 export const shoot = (mode: Mode) => mode === 'shot' || mode === 'free'

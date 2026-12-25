@@ -6,6 +6,18 @@ import { guidance } from '../src/features/pose/guidance'
 import type { Analysis } from '../src/database'
 
 describe('sampling and side shot geometry', () => {
+  it('preserves the exact first frame of a trimmed clip, including fractional boundaries', () => {
+    for (const start of [1 / 30, 1 / 60, 1.234567]) {
+      for (const sideShot of [false, true]) {
+        for (const length of [2, 30]) {
+          const grid = sampleTimes(start, start + length, sideShot)
+          expect(grid[0]).toBe(start)
+          expect(grid[1]).toBeGreaterThan(start)
+          expect(grid.at(-1)).toBeLessThan(start + length)
+        }
+      }
+    }
+  })
   it('keeps side-shot samples on or after a frame boundary at 30 and 60 fps', () => {
     const times = sampleTimes(0, 3, true)
     expect(times).toHaveLength(36)

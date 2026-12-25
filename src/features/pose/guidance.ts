@@ -1,12 +1,12 @@
 import type { Analysis } from '../../database'
-import { sameReference } from './comparison'
+import { comparableMetric, sameReference } from './comparison'
 import { labelOf, metricDelta, metricInfo, shoot, type Metrics, type Options } from './math'
 import { angleLimit, anglePolicy, unreliable } from './uncertainty'
 
 type Reading = Options & { metrics: Metrics; confidence?: number }
 
 export function manualDelta(now: Analysis, old: Analysis, key: string) {
-  if (!sameReference(now, old)) return
+  if (!comparableMetric(now, old, key)) return
   const delta = metricDelta(now.metrics[key], old.metrics[key])
   if (!Number.isFinite(delta)) return
   const policy = anglePolicy(key, delta, unreliable(now) || unreliable(old))
@@ -21,6 +21,12 @@ export function difference(now: Analysis, old?: Analysis, selected?: string) {
       (k) => Number.isFinite(now.metrics[k]) && Number.isFinite(old.metrics[k]),
     )
   if (!key) return ''
+  if (key === 'timing' && sameReference(now, old)) {
+    if (now.metrics.timing == null) return '今回の時間差を測れなかったため、差を表示しません。'
+    if (old.metrics.timing == null) return '比較対象の時間差を測れなかったため、差を表示しません。'
+    if (!comparableMetric(now, old, key))
+      return '時間差の確認方法が異なるため、この項目の差を表示しません。両方の動画を再解析してください。'
+  }
   const result = manualDelta(now, old, key)
   if (!result) return ''
   const { delta, policy } = result
@@ -62,6 +68,14 @@ export function guidance({ mode, hand, direction, metrics: m, confidence }: Read
         next: 'ボールなしで構えから腕を伸ばすまでをゆっくりなぞり、同じ位置からもう一度撮影。自分が打ちやすいリズムと比べよう。',
       }
     }
+    if (video && direction === 'side' && m.extension != null)
+      return {
+        key: 'extension',
+        cue: side + '腕の映り方',
+        advice:
+          '肘の伸展量を計測しました。腕の位置が不確かなコマがあるため、腕と膝のピークの順番は判定を保留しました。',
+        next: '利き腕がカメラ側に来るように真横から撮り、肩・肘・手首が重ならずに見えるか確認してみよう。',
+      }
     if (m.elbow != null)
       return {
         key: 'elbow',

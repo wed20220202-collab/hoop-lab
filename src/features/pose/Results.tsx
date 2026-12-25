@@ -502,8 +502,9 @@ export default function Results({ analysis: a, history, compare, media, flipped,
             {metrics.map(([k, n]) => {
               const info = metricInfo(k, a.hand)
               const before = baseline?.[k]
-              const policy = comparing ? manualDelta(a, previous, k)?.policy : undefined
-              const stable = comparable && info.unit !== '°' && before != null && n === before
+              const comparison = comparing ? manualDelta(a, previous, k) : undefined
+              const policy = comparison?.policy
+              const stable = comparison != null && info.unit !== '°' && before != null && n === before
               return (
                 <button
                   key={k}
@@ -524,6 +525,9 @@ export default function Results({ analysis: a, history, compare, media, flipped,
                   {comparing && (
                     <span className="ps-delta">
                       {before != null ? formatValue(k, before, a.hand) : '未計測'}
+                      {comparable && k === 'timing' && before != null && !comparison && (
+                        <small><br />確認方法が異なります</small>
+                      )}
                       {(policy === 'hold' || policy === 'review') && (
                         <small>
                           <br />

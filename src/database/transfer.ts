@@ -41,7 +41,12 @@ const detail = z.object({
   sideShot: z
     .discriminatedUnion('version', [
       z.object({ version: z.literal(2), torsoVerified: bool }),
-      z.object({ version: z.literal(3), torsoVerified: bool, armVerified: bool }),
+      z.object({
+        version: z.literal(3),
+        torsoVerified: bool,
+        armVerified: bool,
+        timingChecked: z.literal(true).optional(),
+      }),
     ])
     .optional(),
 })

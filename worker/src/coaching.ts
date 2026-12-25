@@ -402,9 +402,24 @@ export function prepareCoach(input: CoachInput) {
         : '正面で映像を止めて、膝の骨格の点が実際の位置と重なるか見てみよう。'
     // A side view tracks arm vs knee on the same side, never left vs right.
     // Guard each generated fragment, even if another fragment was valid.
-    const relevant = (s: string, needBoth = false) => {
+    const relevant = (raw: string, needBoth = false) => {
+      const s = raw.normalize('NFKC')
       if (kneeGap === undefined && /左右/.test(s)) return ''
-      if (m.timing === 0 && /順番|先に|先行|遅れ|早い|速い|先後|時間差の違い/.test(s)) return ''
+      if (shooting) {
+        // Only the computed readings can say which peak came first. Guard
+        // non-timing topics too, including comparisons with just one timing.
+        const order = s.replace(/つま先|指先|足先/g, '')
+        if (
+          /先に|先行|[がは]先|遅[れいく]|早[いく]|速い|同時|同じタイミング|一緒に伸|(?:膝|腕|肘)から(?:伸|動|始)/.test(
+            order,
+          )
+        )
+          return ''
+        if (!topic.timing && /時間差|時差|タイミング|ピーク|伸展速度|最も速|順番|順序|先後/.test(s))
+          return ''
+        if (topic.timing && !hasTimingChange && /前回|以前|変化|違い|推移/.test(s)) return ''
+      }
+      if (m.timing === 0 && /順番|順序|先に|先行|遅れ|早い|速い|先後|時間差の違い/.test(s)) return ''
       if ((input.mode === 'defense' || input.mode === 'jump') && /肘|手首|腕|シュート/.test(s)) return ''
       if (shotTiming && /始め|始ま|終わ|終え|終了|伸ばしき|伸ばし切|伸びき|伸び切|開始/.test(s))
         return ''

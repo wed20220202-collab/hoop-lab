@@ -1,6 +1,16 @@
+import 'fake-indexeddb/auto'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { Analysis } from '../src/database'
+import {
+  isUnresolvedSideShot,
+  localChanges,
+  previousAnalysis,
+  sameReference,
+} from '../src/features/pose/comparison'
 import { difference, manualDelta } from '../src/features/pose/guidance'
+import Results from '../src/features/pose/Results'
 import { angleLimit } from '../src/features/pose/uncertainty'
 
 function record(elbow: number, confidence = 0.95): Analysis {
@@ -66,6 +76,85 @@ describe('手動比較の角度差', () => {
     expect(difference(now, old, 'knee')).toBe('')
     old.detail!.phases = []
     expect(difference(now, old, 'elbow')).toBe('')
+  })
+
+  it.each(['shot', 'free'] as const)(
+    '%s　両方の骨格を照合できても、代表コマ同士の差は出さない',
+    (mode) => {
+      const now = record(110)
+      const prior = record(80)
+      now.at = 2
+      for (const row of [now, prior]) {
+        row.mode = mode
+        row.metrics.hipRange = 10
+        row.detail!.phases = []
+        row.detail!.sideShot = { version: 3, torsoVerified: true, armVerified: true, timingChecked: true }
+        expect(isUnresolvedSideShot(row)).toBe(true)
+      }
+      expect(previousAnalysis(now, [prior])).toBeUndefined()
+      expect(sameReference(now, prior)).toBe(false)
+      expect(manualDelta(now, prior, 'elbow')).toBeUndefined()
+      expect(difference(now, prior, 'elbow')).toBe('')
+      expect(localChanges(now, prior)).toEqual([])
+      expect(manualDelta(now, prior, 'hipRange')).toBeUndefined()
+
+      // The presence of a dip elsewhere in the clip does not identify this frame.
+      prior.detail!.phases = [
+        { t: 0.4, label: '沈み込み' },
+        { t: 0.5, label: 'リリース推定' },
+      ]
+      now.detail!.phases = [{ t: 0.5, label: '沈み込み' }]
+      expect(isUnresolvedSideShot(prior)).toBe(true)
+      expect(isUnresolvedSideShot(now)).toBe(false)
+      expect(manualDelta(now, prior, 'elbow')).toBeUndefined()
+      expect(manualDelta(prior, now, 'elbow')).toBeUndefined()
+      const older = { ...now, at: 0, id: 'older', metrics: { elbow: 90 } }
+      expect(previousAnalysis(now, [prior, older])).toBe(older)
+      expect(previousAnalysis(prior, [older])).toBeUndefined()
+      expect(manualDelta(now, older, 'elbow')?.delta).toBe(20)
+    },
+  )
+
+  it('静止画・正面の動画・他種目は沈み込みがなくても従来の基準で比較する', () => {
+    const shot = record(90)
+    const detail = { ...shot.detail!, phases: [], sideShot: undefined }
+    const cases: Analysis[] = [
+      { ...shot, detail: { ...detail, kind: 'image' } },
+      { ...shot, direction: 'front', detail },
+      { ...shot, mode: 'defense', detail },
+      { ...shot, mode: 'dribble', detail },
+      { ...shot, mode: 'jump', detail },
+    ]
+    for (const a of cases) {
+      const prior = { ...a, id: 'prior', at: 0, metrics: { elbow: 80 } }
+      expect(isUnresolvedSideShot(a)).toBe(false)
+      expect(previousAnalysis(a, [prior])).toBe(prior)
+      expect(manualDelta(a, prior, 'elbow')?.delta).toBe(10)
+    }
+  })
+
+  it('手動比較では代表コマの計測値を残し、差を表示できない理由を示す', () => {
+    const now = record(110)
+    const prior = record(80)
+    now.at = 2
+    for (const row of [now, prior]) {
+      row.detail!.phases = []
+      row.detail!.frames = [{ t: 0.5, p: Array(33).fill({ x: 0.5, y: 0.5, visibility: 1 }) }]
+    }
+    const html = renderToStaticMarkup(
+      createElement(Results, {
+        analysis: now,
+        history: [prior],
+        compare: prior.id,
+        flipped: false,
+        onReset: () => {},
+      }),
+    )
+    const text = html.replace(/<[^>]+>/g, '')
+    expect(text).toContain('沈み込みの時点をそろえられないため、差は表示しません')
+    expect(text).toContain('110°')
+    expect(text).toContain('80°')
+    expect(text).not.toContain('+30°')
   })
 
   it('時間と体幹長の比率の差に角度の保留条件を適用しない', () => {

@@ -163,7 +163,7 @@ describe('sampling and side shot geometry', () => {
       mode: 'shot',
       hand: 'right',
       direction: 'side',
-      detail: { kind: 'video', phases: [], focus: 0 },
+      detail: { kind: 'video', phases: [{ label: '沈み込み', t: 0 }], focus: 0 },
     } as unknown as Analysis
     const next: Analysis = {
       ...old,

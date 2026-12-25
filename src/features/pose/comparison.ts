@@ -1,11 +1,23 @@
 import type { Analysis } from '../../database'
-import { metricDelta, metricInfo, stanceFrame, wristPeak } from './math'
+import { metricDelta, metricInfo, shoot, stanceFrame, wristPeak } from './math'
 
 export function referencePoint(a: Analysis) {
   if (a.detail?.kind !== 'video') return a.detail?.kind === 'image' ? '静止画' : '記録'
   return a.detail.phases.find(
     (p) => ['沈み込み', wristPeak, stanceFrame].includes(p.label) && p.t === a.detail!.focus,
   )?.label ?? '動画の代表コマ'
+}
+
+// Two fallback frames can show different parts of a shot even when both
+// skeletons are reliable. A shared label alone cannot align those frames.
+export function isUnresolvedSideShot(a: Analysis): boolean {
+  const { detail } = a
+  return (
+    shoot(a.mode) &&
+    a.direction === 'side' &&
+    detail?.kind === 'video' &&
+    !detail.phases.some((p) => p.label === '沈み込み' && p.t === detail.focus)
+  )
 }
 
 export function sameReference(a: Analysis, b: Analysis) {
@@ -15,6 +27,8 @@ export function sameReference(a: Analysis, b: Analysis) {
     a.direction === b.direction &&
     a.detail?.kind === b.detail?.kind &&
     a.detail?.sideShot?.version === b.detail?.sideShot?.version &&
+    !isUnresolvedSideShot(a) &&
+    !isUnresolvedSideShot(b) &&
     referencePoint(a) === referencePoint(b)
   )
 }

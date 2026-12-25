@@ -25,9 +25,15 @@ export const inputSchema = z
     confidence: z.number().min(0).max(1),
     // Older clients omit the flag. Never accept arbitrary text or prior records.
     comparisonUncertain: z.literal(true).optional(),
+    dipUnresolved: z.literal(true).optional(),
     differences: z.partialRecord(stats.keyof(), z.number().min(-120000).max(120000)),
   })
-  .refine(({ metrics, differences, comparisonUncertain }) => {
+  .refine(({ mode, metrics, differences, comparisonUncertain, dipUnresolved }) => {
+    if (dipUnresolved) {
+      if (mode !== 'shot' && mode !== 'free') return false
+      if (Object.keys(differences).length > 0 || comparisonUncertain) return false
+      if (Object.keys(metrics).some((key) => !['elbow', 'knee', 'trunk'].includes(key))) return false
+    }
     if (comparisonUncertain && !allowedMetrics.some((k) => differences[k] !== undefined)) return false
     for (const key of allowedMetrics) {
       const now = metrics[key],

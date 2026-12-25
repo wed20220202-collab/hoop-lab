@@ -22,7 +22,7 @@ interface Reading {
 // Only the two projected knee angles can be compared across sides.
 export function coachFacts(input: CoachInput) {
   const { metrics: m, hand, differences } = input
-  const review = unreliable(input) || !!input.comparisonUncertain
+  const review = unreliable(input) || !!input.comparisonUncertain || !!input.dipUnresolved
   const rows: Reading[] = []
   for (const key of allowedMetrics) {
     const value = m[key]
@@ -44,6 +44,8 @@ export function coachFacts(input: CoachInput) {
     left !== undefined && right !== undefined ? Math.abs(metricDelta(left, right)) : undefined
   const gapHeld = kneeGap != null && anglePolicy('leftKnee', kneeGap, unreliable(input)) !== 'measured'
   const current: string[] = []
+  if (input.dipUnresolved)
+    current.push('沈み込みを特定できませんでした。代表コマの角度だけを表示し、前回差は計算しません。')
   if (trunk !== undefined)
     current.push(trunk === 0 ? '体幹は鉛直と一致（0°）。' : '体幹は鉛直から' + trunk + '°。')
   if (shoulder !== undefined)

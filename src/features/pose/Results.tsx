@@ -14,7 +14,7 @@ import {
 import { award, fmtDate, type Analysis } from '../../database'
 import { Coach } from '../../components/Coach'
 import { difference, guidance, manualDelta } from './guidance'
-import { previousAnalysis, sameReference } from './comparison'
+import { isUnresolvedSideShot, previousAnalysis, sameReference } from './comparison'
 import { draw } from './overlay'
 import {
   clamp,
@@ -248,6 +248,8 @@ export default function Results({ analysis: a, history, compare, media, flipped,
   const stage = useRef<HTMLDivElement>(null)
   const comparing = !!previous && (view === 'compare' || view === 'split' || view === 'ghost')
   const comparable = comparing && sameReference(a, previous)
+  const unresolved = isUnresolvedSideShot(a)
+  const missingDip = comparing && (unresolved || isUnresolvedSideShot(previous))
   const progress = video && d.end > d.start ? clamp((player.t - d.start) / (d.end - d.start), 0, 1) : 0
   const metrics = Object.entries(a.metrics)
   const baseline = previous?.metrics
@@ -405,8 +407,10 @@ export default function Results({ analysis: a, history, compare, media, flipped,
                     <p className="ps-small">
                       {comparable
                         ? difference(a, previous, selected)
-                        : '計測方式・撮影の種類・動作の時点が違うので、差は判定しません。'}
-                      {previous.id !== prior?.id && '手動比較とコーチの前回差は別です。'}
+                        : missingDip
+                          ? '沈み込みの時点をそろえられないため、差は表示しません。'
+                          : '計測方式・撮影の種類・動作の時点が違うので、差は判定しません。'}
+                      {prior && previous.id !== prior.id && '手動比較とコーチの前回差は別です。'}
                       {view === 'ghost'
                         ? '青の破線が比較対象です。腰を基準に揃えます。'
                         : view === 'split' && video && previous.detail?.kind === 'video'
@@ -416,12 +420,14 @@ export default function Results({ analysis: a, history, compare, media, flipped,
                   )}
                 </div>
               ) : (
-                <p className="ps-small">同じモード・利き手・方向で次も測ると比較できます。</p>
+                !unresolved && <p className="ps-small">同じモード・利き手・方向で次も測ると比較できます。</p>
               )}
-              {video && shoot(a.mode) && d.phases.length === 0 && (
+              {video && shoot(a.mode) && (unresolved || d.phases.length === 0) && (
                 <p className="ps-warning">
                   <CircleAlert size={16} />
-                  シュート動作の区切りは推定できません。利き手側の真横から一連の動きを撮影してください。
+                  {unresolved
+                    ? '沈み込みを特定できませんでした。利き手側の真横にスマホを固定し、構えから打ち終わりまでを撮影してください。'
+                    : 'シュート動作の区切りは推定できません。利き手側の真横から一連の動きを撮影してください。'}
                 </p>
               )}
             </section>
@@ -435,7 +441,8 @@ export default function Results({ analysis: a, history, compare, media, flipped,
               <p className="ps-small">
                 {d.phases.some((p) => p.label === 'リリース推定') &&
                   'リリース推定は、肘の伸びが止まる付近の目安です。ボールが手を離れる瞬間とはずれることがあります。'}
-                {!prior &&
+                {!unresolved &&
+                  !prior &&
                   candidates.some(
                     (item) =>
                       item.detail?.kind === 'video' &&
@@ -491,7 +498,9 @@ export default function Results({ analysis: a, history, compare, media, flipped,
                 <p className="ps-small">
                   {comparable
                     ? '小さな角度差は骨格の検出誤差でも生じるため、判定を保留します。差の大きさや符号だけでフォームの良し悪しは判断できません。'
-                    : '計測条件が異なるため、数値は参考表示です。'}
+                    : missingDip
+                      ? '沈み込みの時点をそろえられないため、それぞれの計測値だけを表示します。'
+                      : '計測条件が異なるため、数値は参考表示です。'}
                 </p>
                 <div className="ps-between ps-small">
                   <span>項目</span>

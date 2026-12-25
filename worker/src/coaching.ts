@@ -375,7 +375,7 @@ export function prepareCoach(input: CoachInput) {
   const context = {
     mode: modes[input.mode],
     measured: rows.map((r) => r.label),
-    findings,
+    findings: input.dipUnresolved ? ['沈み込みの時点は不明。撮り直して確認'] : findings,
     changes,
     topics: explanations,
     menus: menu.map((d) => d.name),
@@ -384,6 +384,26 @@ export function prepareCoach(input: CoachInput) {
     const answer = schema.parse(raw)
     const topic = topics.find((t) => t.explanations.includes(answer.focus))!
     const practice = menu.find((d) => d.name === answer.practice)!
+    // A well-detected skeleton may still refer to an arbitrary instant.
+    // Keep the menu choice, but don't interpret it as a known shot phase.
+    if (input.dipUnresolved) {
+      return feedbackSchema.parse({
+        summary: facts.summary,
+        strengths: ['映像を止めて、肩・肘・手首の位置を確かめられます。'],
+        improvements: [
+          {
+            bodyPart: '撮影する区間',
+            observation: facts.summary,
+            reason: '代表コマは動画ごとに違う場面になるため、角度だけでフォームの変化は判断できません。',
+            action: '利き手側の真横から、構え、膝を曲げる動き、腕を伸ばした後までを続けて撮ってみよう。',
+            priority: 1,
+          },
+        ],
+        recommendedDrills: [practice],
+        nextGoal: 'シュートを1本だけ撮り、膝から手首までが映っているか確認しよう。',
+        encouragement: 'カメラの高さと向きをそろえると、同じ場面を見返しやすくなります。',
+      })
+    }
     const combined = topic.reading + '　' + changeText
     const observation = !changeText
       ? topic.reading

@@ -86,6 +86,77 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('上流429の待ち時間', () => {
+  beforeEach(() => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(1994, 10, 6, 8, 49, 24, 500))
+  })
+
+  it.each([
+    ['00042', '42'],
+    ['Sun, 06 Nov 1994 08:49:37 GMT', '13'],
+    ['Sunday, 06-Nov-94 08:49:37 GMT', '13'],
+    ['Sun Nov  6 08:49:25 1994', '1'],
+  ])('再試行せず、%s を正の秒数だけにして公開する', async (after, seconds) => {
+    const { upstream, total, send } = setup()
+    upstream.mockResolvedValueOnce(
+      new Response('private-upstream-body', {
+        status: 429,
+        headers: {
+          'Retry-After': after,
+          'X-RateLimit-Limit-Requests': '123456',
+          'X-RateLimit-Reset-Requests': 'private-upstream-body',
+        },
+      }),
+    )
+    const r = await send()
+    expect(r.status).toBe(429)
+    expect(r.headers.get('Retry-After')).toBe(seconds)
+    const exposed = r.headers.get('Access-Control-Expose-Headers')?.toLowerCase().split(/,\s*/)
+    expect(exposed).toEqual(expect.arrayContaining(['retry-after', 'x-coach-request-id']))
+    expect(r.headers.get('X-Coach-Error')).toBe('provider_429')
+    expect(r.headers.get('X-Coach-Attempts')).toBe('1')
+    expect(r.headers.has('X-Coach-Retry')).toBe(false)
+    expect(JSON.stringify([...r.headers])).not.toMatch(/private-upstream-body|x-ratelimit/i)
+    expect(await r.json()).toEqual({ error: 'local_advice' })
+    expect(upstream).toHaveBeenCalledTimes(1)
+    expect(total).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    '',
+    '0',
+    '-1',
+    '+1',
+    '1.5',
+    '1e3',
+    '9007199254740993',
+    '30, 60',
+    '1994-11-06T08:49:37Z',
+    'Sun, 06 Nov 1994 08:49:24 GMT',
+    'Mon, 06 Nov 1994 08:49:37 GMT',
+    'Wed, 31 Apr 1996 08:49:37 GMT',
+    'Sun, 06 Nov 1994 08:49:37 GMT private-upstream-body',
+  ])('無効な値や過去の日時 %s は渡さない', async (after) => {
+    const { upstream, send } = setup()
+    upstream.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': after } }))
+    const r = await send()
+    expect(r.status).toBe(429)
+    expect(r.headers.has('Retry-After')).toBe(false)
+    expect(await r.json()).toEqual({ error: 'local_advice' })
+    expect(upstream).toHaveBeenCalledTimes(1)
+  })
+
+  it('Workerの上限には待ち時間を追加しない', async () => {
+    const { upstream, total, send } = setup()
+    total.mockResolvedValueOnce({ success: false })
+    const r = await send()
+    expect(r.status).toBe(429)
+    expect(r.headers.get('X-Coach-Error')).toBe('quota')
+    expect(r.headers.has('Retry-After')).toBe(false)
+    expect(upstream).not.toHaveBeenCalled()
+  })
+})
+
 describe('AIコーチの上流400の分類', () => {
   const shot = inputSchema.parse({
     mode: 'shot',
@@ -247,6 +318,7 @@ describe('ドリブルのAIコーチの一時障害', () => {
     upstream.mockResolvedValueOnce(error(status))
     const res = await send()
     if (status === 429) expect(res.status).toBe(429)
+    expect(res.headers.has('Retry-After')).toBe(false)
     expect(res.headers.get('X-Coach-Error')).toBe('provider_' + status)
     expect(res.ok).toBe(false)
     expect(await res.json()).toEqual({ error: 'local_advice' })
@@ -318,6 +390,7 @@ describe('ドリブルのAIコーチの一時障害', () => {
     upstream.mockResolvedValueOnce(new Response(null, { status: 503, headers: { 'Retry-After': '60' } }))
     const res = await send()
     expect(res.headers.get('X-Coach-Error')).toBe('provider_503')
+    expect(res.headers.has('Retry-After')).toBe(false)
     expect(upstream).toHaveBeenCalledTimes(1)
   })
 

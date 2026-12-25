@@ -65,9 +65,14 @@ export default {
       ...(diag.retry && { 'X-Coach-Retry': diag.retry }),
       ...(error && { 'X-Coach-Error': error }),
     })
-    const fail = (status: number, code = 'invalid_input') => {
+    const fail = (status: number, code = 'invalid_input', retryAfter?: number) => {
       if (status >= 500) console.warn('coach', { requestId, status, code, ...diag })
-      return Response.json({ error: 'local_advice' }, { status, headers: resultHeaders('miss', code) })
+      const headers = new Headers(resultHeaders('miss', code))
+      if (status === 429 && retryAfter !== undefined) {
+        headers.set('Retry-After', String(retryAfter))
+        headers.append('Access-Control-Expose-Headers', 'Retry-After')
+      }
+      return Response.json({ error: 'local_advice' }, { status, headers })
     }
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers })
     if (req.method !== 'POST') return fail(405)
@@ -99,7 +104,7 @@ export default {
     if (cached) return Response.json(cached.feedback, { headers: resultHeaders('hit') })
     try {
       const result = await getAdvice(env, model, prepareCoach(input.data), diag, req.signal)
-      if ('code' in result) return fail(result.status, result.code)
+      if ('code' in result) return fail(result.status, result.code, result.retryAfter)
       if (diag.retry) console.info('coach', { requestId, status: 200, ...diag })
       if (recent.size >= 64) recent.delete(recent.keys().next().value!)
       recent.set(key, { feedback: result.feedback, until: Date.now() + 300000 })

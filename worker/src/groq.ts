@@ -4,7 +4,13 @@ import type { Feedback } from '../../src/coachSchema'
 import type { Env } from './index'
 
 type Plan = ReturnType<typeof prepareCoach>
-type Failure = { code: string; status: number; retryable: boolean; wait?: number }
+type Failure = {
+  code: string
+  status: number
+  retryable: boolean
+  wait?: number // Internal retry delay in milliseconds.
+  retryAfter?: number // Validated seconds for the client on a provider 429.
+}
 type Result = { feedback: Feedback } | Failure
 export type Diagnostics = { attempts: number; retry?: string }
 
@@ -101,6 +107,39 @@ async function generationFailure(res: Response): Promise<boolean> {
   }
 }
 
+// Date.parse alone accepts fractions, ISO dates and invalid calendar days.
+// Normalize the two legacy HTTP-date forms and require an exact UTC round trip.
+function retryAfterSeconds(value: string) {
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value)
+    return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : undefined
+  }
+  const now = Date.now()
+  const rfc850 =
+    /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d\d)-(\w{3})-(\d\d) (\d\d:\d\d:\d\d) GMT$/.exec(
+      value,
+    )
+  const asctime = /^(\w{3}) (\w{3}) ( [1-9]|[1-3]\d) (\d\d:\d\d:\d\d) (\d{4})$/.exec(value)
+  let canonical = value
+  if (rfc850) {
+    const [, weekday, day, month, yy, time] = rfc850
+    // A two-digit year more than 50 years ahead denotes a date in the past.
+    const horizon = new Date(now)
+    horizon.setUTCFullYear(horizon.getUTCFullYear() + 50)
+    const last = horizon.getUTCFullYear()
+    const year = last - ((last - Number(yy)) % 100)
+    canonical = `${weekday.slice(0, 3)}, ${day} ${month} ${year} ${time} GMT`
+    if (Date.parse(canonical) > horizon.getTime()) return
+  } else if (asctime) {
+    const [, weekday, month, day, time, year] = asctime
+    canonical = `${weekday}, ${day.replace(' ', '0')} ${month} ${year} ${time} GMT`
+  }
+  if (canonical.length !== 29) return
+  const date = new Date(canonical)
+  if (date.toUTCString() !== canonical || date.getTime() <= now) return
+  return Math.ceil((date.getTime() - now) / 1000)
+}
+
 // No third-party text, HTTP bodies, exception messages or input values are
 // passed through to diagnostics. Respect explicit delays within our deadline.
 async function serviceError(res: Response): Promise<Failure> {
@@ -109,6 +148,7 @@ async function serviceError(res: Response): Promise<Failure> {
     status === 400 ? await generationFailure(res) : [408, 500, 502, 503, 504].includes(status)
   const error = failure('provider_' + status, status === 429 ? 429 : 502, retryable)
   const after = res.headers.get('Retry-After')
+  if (after && status === 429) error.retryAfter = retryAfterSeconds(after)
   if (after && retryable) {
     const ms = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now()
     if (!Number.isNaN(ms)) error.wait = ms

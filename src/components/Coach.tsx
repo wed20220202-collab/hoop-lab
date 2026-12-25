@@ -8,6 +8,7 @@ import { db, fmtDate, storageError, type Analysis } from '../database'
 import { metricInfo, modes, round } from '../features/pose/math'
 import {
   comparableMetric,
+  isUnresolvedSideShot,
   localChanges,
   referencePoint,
   sameReference,
@@ -18,7 +19,9 @@ export const endpoint = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/
 export function packageStats(a: Analysis, prev?: Analysis) {
   const metrics: Record<string, number> = {},
     differences: Record<string, number> = {}
+  const dipUnresolved = isUnresolvedSideShot(a)
   for (const key of allowedMetrics) {
+    if (dipUnresolved && !['elbow', 'knee', 'trunk'].includes(key)) continue
     if (!Number.isFinite(a.metrics[key])) continue
     metrics[key] = a.metrics[key]
     if (prev && prev.at < a.at && comparableMetric(a, prev, key) && Number.isFinite(prev.metrics[key]))
@@ -31,10 +34,12 @@ export function packageStats(a: Analysis, prev?: Analysis) {
     metrics,
     confidence: a.confidence,
     differences,
+    ...(dipUnresolved && { dipUnresolved: true as const }),
     ...(uncertain && { comparisonUncertain: true as const }),
   }
 }
 class CoachError extends Error {
+  readonly retrySeconds?: number
   constructor(response: Response) {
     const code = response.headers.get('X-Coach-Error') ?? ''
     const id = response.headers.get('X-Coach-Request-Id') ?? ''
@@ -56,6 +61,8 @@ class CoachError extends Error {
           ? 'AIの回答が時間内に届きませんでした。'
           : 'AIの回答を取得できませんでした。'
     super(reason + 'ローカルアドバイスを利用できます。（診断コード ' + reference + '）')
+    const delay = response.headers.get('Retry-After') ?? ''
+    if (response.status === 429 && /^[1-9]\d{0,5}$/.test(delay)) this.retrySeconds = Number(delay)
   }
 }
 export async function requestAdvice(body: unknown, signal: AbortSignal, url = endpoint) {
@@ -327,15 +334,32 @@ function ExternalCoach({
     [key],
   )
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
+    [error, setError] = useState(''),
+    [retryAt, setRetryAt] = useState(0)
   const ctl = useRef<AbortController | null>(null)
   useEffect(() => {
     setError('')
     setBusy(false)
-    return () => ctl.current?.abort()
+    setRetryAt(0)
+    return () => {
+      ctl.current?.abort()
+      ctl.current = null
+    }
   }, [key, enabled])
+  useEffect(() => {
+    if (!retryAt) return
+    // A server delay only unlocks the button. The user initiates each request.
+    const timer = setTimeout(
+      () => {
+        setRetryAt(0)
+        setError('')
+      },
+      Math.max(0, retryAt - Date.now()),
+    )
+    return () => clearTimeout(timer)
+  }, [retryAt])
   async function ask() {
-    if (busy || !enabled || !endpoint || !navigator.onLine) return
+    if (busy || retryAt || !enabled || !endpoint || !navigator.onLine) return
     setBusy(true)
     setError('')
     const controller = new AbortController()
@@ -346,12 +370,14 @@ function ExternalCoach({
       if (!controller.signal.aborted)
         await db.aiFeedback.put({ id: a.id, at: Date.now(), feedback, key }).catch(storageError)
     } catch (e) {
-      if (ctl.current === controller)
+      if (ctl.current === controller) {
+        if (e instanceof CoachError && e.retrySeconds) setRetryAt(Date.now() + e.retrySeconds * 1000)
         setError(
           e instanceof CoachError
             ? e.message
             : 'AIに接続できないか、回答を確認できませんでした。ローカルアドバイスをご利用ください。',
         )
+      }
     } finally {
       clearTimeout(id)
       if (ctl.current === controller) setBusy(false)
@@ -397,6 +423,9 @@ function ExternalCoach({
             {input.comparisonUncertain && (
               <p>比較する骨格の確認が必要という印も送ります。前回の検出値や座標は送りません。</p>
             )}
+            {input.dipUnresolved && (
+              <p>沈み込みを特定できなかったことと代表コマの角度を伝えます。前回差は送りません。</p>
+            )}
             {Object.entries(input.metrics).map(([k, v]) => {
               const m = metricInfo(k, a.hand)
               return (
@@ -410,11 +439,24 @@ function ExternalCoach({
               )
             })}
           </details>
-          <button className="btn secondary" disabled={busy} onClick={ask}>
+          <button className="btn secondary" disabled={busy || !!retryAt} onClick={ask}>
             {busy ? '回答を待っています…' : '数値を送信してアドバイスを受ける'}
           </button>
           {(!navigator.onLine || error) && (
             <p role="status">{error || 'オフラインです。端末内のアドバイスをご利用ください。'}</p>
+          )}
+          {!!retryAt && (
+            <p className="muted" role="status">
+              再送の目安は
+              {new Date(retryAt).toLocaleString('ja-JP', {
+                month: 'numeric',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })}
+              です。自動では送信しません。
+            </p>
           )}
         </>
       )}

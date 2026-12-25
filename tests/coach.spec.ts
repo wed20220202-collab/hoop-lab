@@ -19,6 +19,17 @@ test('外部AIは同意と送信操作が必要。上限時も端末内の助言
         posts.push(req.postDataJSON())
         if (posts.length === 1)
           return route.fulfill({ status: 429, headers, json: { error: 'local_advice' } })
+        if (posts.length === 3)
+          return route.fulfill({
+            status: 429,
+            headers: {
+              ...headers,
+              'Access-Control-Expose-Headers': 'X-Coach-Error, Retry-After',
+              'X-Coach-Error': 'provider_429',
+              'Retry-After': '2',
+            },
+            json: { error: 'local_advice' },
+          })
         return route.fulfill({
           status: 502,
           headers: {
@@ -87,4 +98,11 @@ test('外部AIは同意と送信操作が必要。上限時も端末内の助言
   await expect(send).toBeEnabled()
   expect(await calculated.innerText()).toBe(before)
   expect(posts).toHaveLength(2)
+  await send.click()
+  await expect(page.getByText(/再送の目安は.*自動では送信しません/)).toBeVisible()
+  await expect(send).toBeDisabled()
+  await expect(send).toBeEnabled({ timeout: 6000 })
+  await expect(page.getByText(/再送の目安は/)).toHaveCount(0)
+  expect(posts).toHaveLength(3)
+  expect(await calculated.innerText()).toBe(before)
 })

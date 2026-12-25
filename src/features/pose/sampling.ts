@@ -1,4 +1,4 @@
-import { round, side, visible, type Hand, type Point } from './math'
+import { clamp, project, round, side, visible, type Hand, type Point } from './math'
 
 // Select exactly the same source timestamps regardless of decode/inference latency.
 // Round once here so the displayed timestamp and the one sent to the decoder agree.
@@ -21,33 +21,98 @@ export function sampleTimes(start: number, end: number, independentImages = fals
   return times
 }
 
-// A side-on shooter can acquire a second, upside-down skeleton on top of
-// the first during follow-through. Drop the entire ambiguous sample only
-// when the two pelvis centres coincide with the previous upright track.
-// Never choose one person from two candidates.
-export function invertedArtifact(poses: Point[][], previous: Point[] | undefined, w: number, h: number) {
+type XY = { x: number; y: number }
+const distance = (a: XY, b: XY) => Math.hypot(a.x - b.x, a.y - b.y)
+
+function body(p: Point[], w: number, h: number) {
+  if (![11, 12, 23, 24].every((i) => visible(p[i]))) return
+  const centre = (i: number) => ({
+    x: (p[i].x + p[i + 1].x) * w / 2,
+    y: (p[i].y + p[i + 1].y) * h / 2,
+  })
+  const hip = centre(23), shoulder = centre(11)
+  const dy = hip.y - shoulder.y
+  const size = Math.abs(dy)
+  if (size < h * 0.05 || Math.abs(hip.x - shoulder.x) > size * 0.5) return
+  const feet = [p[27], p[28]].filter(visible).map((foot) => project(foot, w, h))
+  if (!feet.length) return
+  const footGap = Math.min(...feet.map((foot) => (foot.y - hip.y) * Math.sign(dy)))
+  if (dy >= 0 && footGap < size * 0.4) return
+  return { p, hip, shoulder, size, inverted: dy < 0, feet, footGap }
+}
+type Body = NonNullable<ReturnType<typeof body>>
+
+function clearTorso({ p, size, inverted }: Body, h: number) {
+  if (![11, 12, 23, 24].every((i) => p[i].visibility >= 0.9)) return false
+  const sign = inverted ? -1 : 1
+  return [11, 12].every((i) => [23, 24].every((j) => (p[j].y - p[i].y) * h * sign >= 0.65 * size))
+}
+
+function nearSegment(q: XY, a: XY, b: XY, limit: number) {
+  const dx = b.x - a.x, dy = b.y - a.y
+  const lengthSq = dx * dx + dy * dy
+  if (!lengthSq) return false
+  const t = clamp(((q.x - a.x) * dx + (q.y - a.y) * dy) / lengthSq, 0, 1)
+  return distance(q, { x: a.x + t * dx, y: a.y + t * dy }) <= limit
+}
+
+// In a reversed duplicate the wrist lands on a real ankle and the ankle
+// lies along a real arm. Require both overlaps on the same visible side.
+function reversedLimbs(upright: Body, ghost: Body, w: number, h: number) {
+  const p = upright.p, q = ghost.p
+  const limit = 0.25 * Math.min(upright.size, ghost.size)
+  return [0, 1].some((s) => {
+    if (![11, 13, 15, 23, 25, 27].every((i) => visible(q[i + s]))) return false
+    if (q[15 + s].y <= q[11 + s].y || q[25 + s].y >= q[23 + s].y) return false
+    const wrist = project(q[15 + s], w, h)
+    if (!upright.feet.some((foot) => distance(foot, wrist) <= limit)) return false
+    const ankle = project(q[27 + s], w, h)
+    return [11, 12, 13, 14].some((i) =>
+      visible(p[i]) && visible(p[i + 2]) &&
+      nearSegment(ankle, project(p[i], w, h), project(p[i + 2], w, h), limit),
+    )
+  })
+}
+
+// A side-on shooter can acquire an upside-down skeleton during follow-through.
+// Only discard the entire ambiguous sample. Never pick one of two people.
+export function invertedArtifact(
+  poses: Point[][],
+  previous: Point[] | undefined,
+  w: number,
+  h: number,
+  elapsedSeconds?: number,
+) {
   if (!previous || !poses.length || poses.length > 2) return false
-  const body = (p: Point[]) => {
-    if (![11, 12, 23, 24].every((i) => visible(p[i]))) return
-    const x = (p[23].x + p[24].x) * w / 2
-    const y = (p[23].y + p[24].y) * h / 2
-    const dy = y - (p[11].y + p[12].y) * h / 2
-    const size = Math.abs(dy)
-    if (size < h * 0.05 || Math.abs(x - (p[11].x + p[12].x) * w / 2) > size * 0.5) return
-    const feet = [p[27], p[28]].filter(visible)
-    if (!feet.length || feet.some((foot) => (foot.y * h - y) * Math.sign(dy) < size * 0.4)) return
-    return { x, y, size, inverted: dy < 0 }
-  }
-  const last = body(previous)
+  const last = body(previous, w, h)
   if (!last || last.inverted) return false
-  const bodies = poses.map(body)
+  const bodies = poses.map((p) => body(p, w, h))
   const ghost = bodies.find((b) => b?.inverted)
   const upright = bodies.find((b) => b && !b.inverted)
   if (!ghost || (poses.length === 2 && !upright)) return false
-  const matches = (b: typeof last, limit: number) =>
-    Math.hypot(ghost.x - b.x, ghost.y - b.y) < limit * Math.min(ghost.size, b.size) &&
+  const matches = (b: Body, limit: number) =>
+    distance(ghost.hip, b.hip) < limit * Math.min(ghost.size, b.size) &&
     Math.max(ghost.size, b.size) < 1.5 * Math.min(ghost.size, b.size)
-  return matches(last, 0.65) && (!upright || matches(upright, 0.3))
+  if (ghost.footGap >= ghost.size * 0.4 && matches(last, 0.65) && (!upright || matches(upright, 0.3))) {
+    return true
+  }
+
+  // Less certain hip/ankle positions need a recent, stable upright track
+  // and independent evidence from both ends of the reversed skeleton.
+  if (!upright || elapsedSeconds === undefined) return false
+  if (!(elapsedSeconds > 0 && elapsedSeconds <= 0.3)) return false
+  if (ghost.footGap < ghost.size * 0.25) return false
+  if (![last, upright, ghost].every((b) => clearTorso(b, h))) return false
+  const size = Math.min(ghost.size, upright.size)
+  const track = Math.min(last.size, upright.size)
+  return (
+    Math.max(last.size, upright.size, ghost.size) <= 1.25 * Math.min(last.size, size) &&
+    distance(upright.hip, last.hip) <= 0.2 * track &&
+    distance(upright.shoulder, last.shoulder) <= 0.2 * track &&
+    distance(ghost.hip, last.hip) <= 0.5 * Math.min(ghost.size, last.size) &&
+    distance(ghost.hip, upright.hip) <= 0.45 * size &&
+    reversedLimbs(upright, ghost, w, h)
+  )
 }
 
 // Horizontal reflection changes both x and the anatomical side label. Use

@@ -233,8 +233,17 @@ export function seek(video: HTMLVideoElement, t: number, signal: AbortSignal) {
   if (!video.seeking && video.readyState >= 2 && video.currentTime === t) return Promise.resolve()
   return new Promise<void>((resolve, reject) => {
     let paint: number | undefined
+    let frame: number | undefined
+    let positioned = false
+    let painting = false
+    function cancelFrame() {
+      if (frame !== undefined) video.cancelVideoFrameCallback(frame)
+      frame = undefined
+    }
     function cleanup() {
       clearTimeout(timer)
+      positioned = false
+      cancelFrame()
       if (paint !== undefined) cancelAnimationFrame(paint)
       video.removeEventListener('seeked', reached)
       video.removeEventListener('error', fail)
@@ -248,7 +257,10 @@ export function seek(video: HTMLVideoElement, t: number, signal: AbortSignal) {
       cleanup()
       reject(signal.aborted ? abort() : new Error(badVideo))
     }
-    function reached() {
+    function waitForPaint() {
+      if (painting) return
+      painting = true
+      cancelFrame()
       // At a frame boundary, drawImage can still read transient pixels in
       // the seeked task and in the next pre-paint callback. Let one paint
       // complete before either inference reads the paused video. Preserve
@@ -261,10 +273,32 @@ export function seek(video: HTMLVideoElement, t: number, signal: AbortSignal) {
         })
       }
     }
+    function reached() {
+      positioned = true
+      clearTimeout(timer)
+      // A repaint of the page can happen before the video compositor has
+      // replaced its surface. Wait for both notifications, in either order.
+      // Paused videos may not deliver a frame when seeking within one frame.
+      if (frame === undefined) waitForPaint()
+      else timer = setTimeout(waitForPaint, 150)
+    }
     let timer = setTimeout(fail, 7000)
     signal.addEventListener('abort', fail, { once: true })
     video.addEventListener('seeked', reached, { once: true })
     video.addEventListener('error', fail, { once: true })
+    if (
+      typeof video.requestVideoFrameCallback === 'function' &&
+      typeof video.cancelVideoFrameCallback === 'function'
+    ) {
+      try {
+        frame = video.requestVideoFrameCallback(() => {
+          frame = undefined
+          if (positioned) waitForPaint()
+        })
+      } catch {
+        // Some video implementations expose the API but reject the request.
+      }
+    }
     try {
       video.currentTime = t
     } catch {
@@ -310,7 +344,7 @@ export async function scan(
         sideShot &&
         previous &&
         t - previous.t <= 0.65 &&
-        invertedArtifact(detected, previous.p, width, height)
+        invertedArtifact(detected, previous.p, width, height, t - previous.t)
       const poses = skip ? [] : detected
       const problem = checkPose(poses)
       if (problem === errorText.multiple) throw new Error(problem)

@@ -60,6 +60,7 @@ describe('sampling and side shot geometry', () => {
     const prior = pose(0.31, 1), a = pose(0.3, 1), b = pose(0.305, -1)
     for (const poses of [[a, b], [b, a], [b]]) {
       expect(invertedArtifact(poses, prior, 1920, 1080)).toBe(true)
+      expect(invertedArtifact(poses, prior, 1920, 1080, 0.5)).toBe(true)
       expect(invertedArtifact(poses, undefined, 1920, 1080)).toBe(false)
       expect(invertedArtifact(poses, pose(0.7, 1), 1920, 1080)).toBe(false)
     }
@@ -68,6 +69,62 @@ describe('sampling and side shot geometry', () => {
     }
     b[27] = hidden
     expect(invertedArtifact([a, b], prior, 1920, 1080)).toBe(false)
+  })
+  function overlappingPair() {
+    const up = Array<Point>(33).fill(hidden), ghost = Array<Point>(33).fill(hidden)
+    up[11] = up[12] = point(0.5, 0.35)
+    up[13] = point(0.58, 0.45)
+    up[15] = point(0.6, 0.55)
+    up[23] = up[24] = point(0.5, 0.55)
+    up[27] = point(0.5, 0.93)
+    ghost[11] = ghost[12] = point(0.5, 0.82)
+    ghost[13] = point(0.48, 0.89)
+    ghost[15] = up[27]
+    ghost[23] = ghost[24] = point(0.5, 0.62)
+    ghost[25] = point(0.53, 0.59)
+    ghost[27] = up[15]
+    return { up, ghost }
+  }
+  it('requires a recent stable upright track for displaced inverted duplicates', () => {
+    const { up, ghost } = overlappingPair()
+    const pair = [up, ghost]
+    expect(invertedArtifact(pair, up, 960, 540)).toBe(false)
+    for (const dt of [0, -0.1, 0.301, NaN]) {
+      expect(invertedArtifact(pair, up, 960, 540, dt)).toBe(false)
+    }
+    expect(invertedArtifact(pair, up, 960, 540, 0.3)).toBe(true)
+    expect(invertedArtifact([ghost, up], up, 960, 540, 0.08)).toBe(true)
+    expect(invertedArtifact(pair, undefined, 960, 540, 0.08)).toBe(false)
+    const moved = up.map((p) => ({ ...p, x: p.x + 0.03 }))
+    expect(invertedArtifact(pair, moved, 960, 540, 0.08)).toBe(false)
+    for (const poses of [[up, up], [up, moved], [ghost], [ghost, ghost], [up, ghost, up]]) {
+      expect(invertedArtifact(poses, up, 960, 540, 0.08)).toBe(false)
+    }
+  })
+  it('requires both reversed limb overlaps on one visible side and unambiguous torsos', () => {
+    const { up, ghost } = overlappingPair()
+    const drop = () => invertedArtifact([up, ghost], up, 960, 540, 0.08)
+    ghost[27] = point(0.54, 0.4) // midway along the upper arm
+    expect(drop()).toBe(true)
+    for (const i of [11, 12, 13, 15, 23, 24, 25, 27]) {
+      const saved = ghost[i]
+      ghost[i] = hidden
+      expect(drop()).toBe(false)
+      ghost[i] = saved
+    }
+    ghost[27] = point(0.65, 0.45)
+    expect(drop()).toBe(false)
+    ghost[27] = point(0.6, 0.58) // near the arm, but too close to hip height
+    expect(drop()).toBe(false)
+    ghost[27] = up[15]
+    ghost[15] = point(0.6, 0.93)
+    ghost[16] = up[27] // the other wrist alone cannot complete this chain
+    expect(drop()).toBe(false)
+    ghost[15] = up[27]
+    ghost[12] = point(0.5, 0.82, 0.89)
+    expect(drop()).toBe(false)
+    ghost[12] = point(0.8, 0.82)
+    expect(drop()).toBe(false)
   })
   function pair(s: number) {
     const orig: Point[] = Array(33).fill(hidden),

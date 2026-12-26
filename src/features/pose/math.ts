@@ -355,14 +355,57 @@ function peakSpeed(seq: ShotPoint[], key: 'knee' | 'elbow') {
     .map((f, i) => ({ t: (f.t + seq[i].t) / 2, v: (f[key] - seq[i][key]) / (f.t - seq[i].t) }))
   return slopes.reduce((a, b) => (a.v > b.v ? a : b))
 }
+
+type Attempt = { motion: ShotPoint[]; dip: ShotPoint; end: ShotPoint; index: number; timing: number }
+const reach = (q: ShotPoint) => q.shoulder.y - q.wrist.y
+
+// Only reconsider a weak first lift once a separate, complete shot has been
+// detected. A landing or an unfinished rise alone cannot undo a release.
+function isGather(first: Attempt, next: Attempt, scale: number) {
+  const f = first.end
+  const prev = first.motion[first.motion.length - 2]
+  if (
+    next.index - next.motion.length !== first.index ||
+    next.dip.t - f.t > 0.65 ||
+    f.elbow - first.dip.elbow >= 40 ||
+    f.knee >= prev.knee ||
+    f.hip.y <= prev.hip.y ||
+    reach(f) <= reach(prev) ||
+    next.dip.knee >= first.dip.knee - 9 ||
+    next.dip.hip.y <= first.dip.hip.y ||
+    next.end.elbow < f.elbow + 20
+  )
+    return false
+
+  // Keep separate throws separate if the hand resets, the first lift was
+  // airborne or the track breaks. Compare reach relative to the shoulder.
+  const floor = first.dip.ankle?.y
+  if (floor == null) return false
+  const uncertainFooting = (q: ShotPoint) => !q.ankle || q.ankle.y < floor - 0.1 * scale
+  if (first.motion.slice(first.motion.indexOf(first.dip)).some(uncertainFooting)) return false
+  // Dropped frames can hide a reset even if the ordinary tracking gap is short.
+  const step = (next.end.t - f.t) / next.motion.length
+  let last = f
+  let highest = reach(f)
+  for (const q of next.motion) {
+    const height = reach(q)
+    if (q.t - last.t > 1.5 * step || height <= 0 || height < highest - 0.18 * scale) return false
+    if (
+      q.t <= next.dip.t &&
+      (uncertainFooting(q) || q.elbow > f.elbow + 1.5 || height < reach(last) - 0.08 * scale)
+    )
+      return false
+    highest = Math.max(highest, height)
+    last = q
+  }
+  return reach(next.dip) > reach(f) + 0.18 * scale
+}
+
 // Signal gates suppress tiny tracking fluctuations. They are not coaching norms.
-export function shotMotion(samples: Sample[], scale: number) {
-  const phases: Phase[] = [],
-    extra: Metrics = {},
-    swings: number[] = []
+function shotAttempts(samples: Sample[], scale: number) {
+  const attempts: Attempt[] = []
   // A short pause near the forehead can precede the main elbow extension.
   // Follow the wrist relative to the shoulder, even as a jumper descends.
-  const reach = (q: ShotPoint) => q.shoulder.y - q.wrist.y
   const unresolved = (f: ShotPoint, index: number, dip: ShotPoint) => {
     let last = f
     for (let j = index + 1; j < samples.length; j++) {
@@ -418,39 +461,56 @@ export function shotMotion(samples: Sample[], scale: number) {
     const arm = peakSpeed(rise, 'elbow'),
       leg = peakSpeed(rise, 'knee')
     if (!(arm.v > 0 && leg.v > 0)) continue
-    swings.push(round(f.elbow - dip.elbow))
-    if (swings.length === 1) {
-      const setup = motion[0]
-      if (setup.t < dip.t && setup.knee > dip.knee + 4 && setup.hip.y < dip.hip.y) {
-        phases.push({ label: 'セット', t: setup.t })
-        extra.setupKnee = round(setup.knee)
-        extra.setupElbow = round(setup.elbow)
-      }
-      phases.push(
-        { label: '沈み込み', t: dip.t },
-        { label: '伸び上がり', t: rise[1].t },
-        { label: 'リリース推定', t: f.t },
-      )
-      extra.extension = swings[0]
-      extra.timing = round((arm.t - leg.t) * 1000, 0)
-      const after = samples.filter((q) => q.t > f.t && q.t - f.t <= 1.5)
-      let last = f.t
-      for (const q of after) {
-        if (!shotPoint(q) || q.t - last > 0.32 || q.elbow < f.elbow - 12 || q.wrist.y >= q.shoulder.y)
-          break
-        if (last === f.t) phases.push({ label: 'フォロースルー', t: q.t })
-        last = q.t
-      }
-      if (last > f.t) extra.hold = round(last - f.t, 2)
-      const floor = dip.ankle?.y
-      if (floor != null) {
-        const airborne = [...rise, ...after].find((q) => q.ankle && q.ankle.y < floor - scale * 0.1)
-        const landing =
-          airborne && after.find((q) => q.ankle && q.t > airborne.t && q.ankle.y >= floor - scale * 0.05)
-        if (landing) phases.push({ label: '着地推定', t: landing.t })
-      }
+    const attempt = { motion, dip, end: f, index, timing: round((arm.t - leg.t) * 1000, 0) }
+    const earlier = attempts.at(-1)
+    if (earlier && isGather(earlier, attempt, scale)) {
+      attempts.pop()
+      // Retain the normal setup window, without changing the second dip.
+      attempt.motion = [...earlier.motion, ...motion].filter((q) => f.t - q.t < 1.65)
     }
+    attempts.push(attempt)
     motion = []
+  }
+  return attempts
+}
+
+export function shotMotion(samples: Sample[], scale: number) {
+  const phases: Phase[] = [],
+    extra: Metrics = {}
+  const attempts = shotAttempts(samples, scale)
+  const swings = attempts.map(({ end, dip }) => round(end.elbow - dip.elbow))
+  if (attempts.length) {
+    const { motion, dip, end: f, timing } = attempts[0]
+    const rise = motion.slice(motion.indexOf(dip))
+    const setup = motion[0]
+    if (setup.t < dip.t && setup.knee > dip.knee + 4 && setup.hip.y < dip.hip.y) {
+      phases.push({ label: 'セット', t: setup.t })
+      extra.setupKnee = round(setup.knee)
+      extra.setupElbow = round(setup.elbow)
+    }
+    phases.push(
+      { label: '沈み込み', t: dip.t },
+      { label: '伸び上がり', t: rise[1].t },
+      { label: 'リリース推定', t: f.t },
+    )
+    extra.extension = swings[0]
+    extra.timing = timing
+    const after = samples.filter((q) => q.t > f.t && q.t - f.t <= 1.5)
+    let last = f.t
+    for (const q of after) {
+      if (!shotPoint(q) || q.t - last > 0.32 || q.elbow < f.elbow - 12 || q.wrist.y >= q.shoulder.y)
+        break
+      if (last === f.t) phases.push({ label: 'フォロースルー', t: q.t })
+      last = q.t
+    }
+    if (last > f.t) extra.hold = round(last - f.t, 2)
+    const floor = dip.ankle?.y
+    if (floor != null) {
+      const airborne = [...rise, ...after].find((q) => q.ankle && q.ankle.y < floor - scale * 0.1)
+      const landing =
+        airborne && after.find((q) => q.ankle && q.t > airborne.t && q.ankle.y >= floor - scale * 0.05)
+      if (landing) phases.push({ label: '着地推定', t: landing.t })
+    }
   }
   if (swings.length > 1) {
     extra.attempts = swings.length

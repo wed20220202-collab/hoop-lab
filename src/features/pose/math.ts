@@ -468,9 +468,8 @@ export function withoutShotPhases(d: PoseDetail, metrics: Metrics) {
 }
 
 // Smoothing can put a rising wrist above the shoulder a sample early.
-// If a foreshortened upper arm creates an isolated elbow peak there, neither
-// the endpoint nor the choice of dip for this shot is supported. Do not
-// silently switch to a later shot, even if the clip contains another lift.
+// If the elbow or the hip also shows an isolated peak, the dip may
+// belong to the gather. Don't silently switch to a later lift.
 function unsupportedLift(
   seq: Sample[],
   index: number,
@@ -478,6 +477,7 @@ function unsupportedLift(
   opt: Options,
   reflected: ReadonlyMap<number, number>,
   original: PoseFrame[],
+  scale: number,
 ) {
   const prev = seq[index - 1],
     peak = seq[index],
@@ -501,23 +501,30 @@ function unsupportedLift(
   if (!shotPoint(raw) || reach(raw) > 0) return false
   const elbow = project(frame.p[13 + side(opt.hand)], detail.width, detail.height)
   const upperArm = Math.hypot(elbow.x - raw.shoulder.x, elbow.y - raw.shoulder.y)
-  if (
-    upperArm >= minArmSegment * raw.scale ||
-    Math.min(raw.elbow, peak.elbow) < Math.max(prev.elbow, next.elbow) + 20
-  )
-    return false
+  const isolatedElbow =
+    upperArm < minArmSegment * raw.scale &&
+    Math.min(raw.elbow, peak.elbow) >= Math.max(prev.elbow, next.elbow) + 20
 
   const a = reflected.get(prev.t),
     b = reflected.get(peak.t),
     c = reflected.get(next.t)
   if (a == null || b == null || c == null || !(a < 0 && b <= 0 && c > 0)) return false
   const dip = seq.findIndex((q) => q.t === detail.focus)
-  return (
-    dip >= 0 &&
-    dip < index &&
-    detail.phases.some((p) => p.label === '沈み込み' && p.t === detail.focus) &&
-    seq.slice(dip, index).every((q) => shotPoint(q) && reach(q) < 0)
+  if (
+    dip < 0 ||
+    dip >= index ||
+    !detail.phases.some((p) => p.label === '沈み込み' && p.t === detail.focus) ||
+    !seq.slice(dip, index).every((q) => shotPoint(q) && reach(q) < 0)
   )
+    return false
+  if (isolatedElbow) return true
+
+  // Reuse the rise gate and the clip-wide scale used to find the attempt.
+  // A quick lift can have support on either side of the selected endpoint.
+  const bottom = seq[dip].hip
+  if (!bottom) return false
+  const limit = bottom.y - hipRise * scale
+  return peak.hip.y <= limit && prev.hip.y > limit && next.hip.y >= bottom.y
 }
 
 // A conflicting later extension affects the endpoint only. An unsupported
@@ -536,15 +543,15 @@ export function reviewRelease(
   const seq = detail.frames.map((f) => sample(f, detail.width, detail.height, opt))
   const start = seq.findIndex((q) => q.t === release.t)
   if (start < 0) return
+  const scale = mean(seq.map((q) => q.scale).filter(Boolean))
   if (
     detail.kind === 'video' &&
     original &&
-    unsupportedLift(seq, start, detail, opt, reflectedReach, original)
+    unsupportedLift(seq, start, detail, opt, reflectedReach, original, scale)
   ) {
     Object.assign(result, withoutShotPhases(detail, metrics))
     return
   }
-  const scale = mean(seq.map((q) => q.scale).filter(Boolean))
   if (!conflictingExtension(seq.slice(start), scale, reflectedReach)) {
     review.releaseReview = 'checked'
     return
@@ -715,9 +722,10 @@ function dipAtBottom(motion: ShotPoint[], dip: ShotPoint, mirrorKnees?: KneeChec
 }
 
 // Signal gates suppress tiny tracking fluctuations. They are not coaching norms.
+const hipRise = 0.04
 function legsRising(f: ShotPoint, from: Sample, scale: number) {
   if (from.knee == null || !from.hip) return false
-  return f.knee - from.knee >= 9 && f.hip.y <= from.hip.y - 0.04 * scale
+  return f.knee - from.knee >= 9 && f.hip.y <= from.hip.y - hipRise * scale
 }
 
 function liftedFrom(f: ShotPoint, dip: ShotPoint, scale: number) {

@@ -467,13 +467,68 @@ export function withoutShotPhases(d: PoseDetail, metrics: Metrics) {
   return { detail, metrics: kept }
 }
 
-// Run once on the final arm trajectory. The dip and its angles remain usable
-// even if the endpoint for extension and peak timing cannot be established.
+// Smoothing can put a rising wrist above the shoulder a sample early.
+// If a foreshortened upper arm creates an isolated elbow peak there, neither
+// the endpoint nor the choice of dip for this shot is supported. Do not
+// silently switch to a later shot, even if the clip contains another lift.
+function unsupportedLift(
+  seq: Sample[],
+  index: number,
+  detail: PoseDetail,
+  opt: Options,
+  reflected: ReadonlyMap<number, number>,
+  original: PoseFrame[],
+) {
+  const prev = seq[index - 1],
+    peak = seq[index],
+    next = seq[index + 1]
+  if (!prev || !next || !shotPoint(prev) || !shotPoint(peak) || !shotPoint(next)) return false
+  const left = peak.t - prev.t,
+    right = next.t - peak.t
+  if (
+    Math.min(left, right) <= 0 ||
+    Math.max(left, right) > 1.5 * Math.min(left, right) ||
+    next.t - prev.t > 0.2 + 1e-9 ||
+    reach(peak) <= 0 ||
+    reach(peak) > 0.08 * peak.scale ||
+    reach(next) <= 0
+  )
+    return false
+
+  const frame = original[index]
+  if (!frame || frame.t !== peak.t) return false
+  const raw = sample(frame, detail.width, detail.height, opt)
+  if (!shotPoint(raw) || reach(raw) > 0) return false
+  const elbow = project(frame.p[13 + side(opt.hand)], detail.width, detail.height)
+  const upperArm = Math.hypot(elbow.x - raw.shoulder.x, elbow.y - raw.shoulder.y)
+  if (
+    upperArm >= minArmSegment * raw.scale ||
+    Math.min(raw.elbow, peak.elbow) < Math.max(prev.elbow, next.elbow) + 20
+  )
+    return false
+
+  const a = reflected.get(prev.t),
+    b = reflected.get(peak.t),
+    c = reflected.get(next.t)
+  if (a == null || b == null || c == null || !(a < 0 && b <= 0 && c > 0)) return false
+  const dip = seq.findIndex((q) => q.t === detail.focus)
+  return (
+    dip >= 0 &&
+    dip < index &&
+    detail.phases.some((p) => p.label === '沈み込み' && p.t === detail.focus) &&
+    seq.slice(dip, index).every((q) => shotPoint(q) && reach(q) < 0)
+  )
+}
+
+// A conflicting later extension affects the endpoint only. An unsupported
+// first lift also invalidates the phase used for comparing the two dips.
 export function reviewRelease(
-  { detail, metrics }: { detail: PoseDetail; metrics: Metrics },
+  result: { detail: PoseDetail; metrics: Metrics },
   opt: Options,
   reflectedReach: ReadonlyMap<number, number>,
+  original?: PoseFrame[],
 ) {
+  const { detail, metrics } = result
   const review = detail.sideShot
   if (review?.version !== 3 || !shoot(opt.mode) || opt.direction !== 'side') return
   const release = detail.phases.find((p) => p.label === 'リリース推定')
@@ -481,6 +536,14 @@ export function reviewRelease(
   const seq = detail.frames.map((f) => sample(f, detail.width, detail.height, opt))
   const start = seq.findIndex((q) => q.t === release.t)
   if (start < 0) return
+  if (
+    detail.kind === 'video' &&
+    original &&
+    unsupportedLift(seq, start, detail, opt, reflectedReach, original)
+  ) {
+    Object.assign(result, withoutShotPhases(detail, metrics))
+    return
+  }
   const scale = mean(seq.map((q) => q.scale).filter(Boolean))
   if (!conflictingExtension(seq.slice(start), scale, reflectedReach)) {
     review.releaseReview = 'checked'

@@ -237,10 +237,16 @@ export function createDetector(
   }
   return { detect, close, width: canvas.width, height: canvas.height }
 }
-export function seek(video: HTMLVideoElement, t: number, signal: AbortSignal) {
+export function seek(
+  video: HTMLVideoElement,
+  t: number,
+  signal: AbortSignal,
+  settleCurrent = false,
+) {
   if (signal.aborted) return Promise.reject(abort())
   // Even a sub-millisecond change can cross the next source frame.
-  if (!video.seeking && video.readyState >= 2 && video.currentTime === t) return Promise.resolve()
+  const atTarget = !video.seeking && video.readyState >= 2 && video.currentTime === t
+  if (atTarget && !settleCurrent) return Promise.resolve()
   return new Promise<void>((resolve, reject) => {
     let paint: number | undefined
     let frame: number | undefined
@@ -294,7 +300,7 @@ export function seek(video: HTMLVideoElement, t: number, signal: AbortSignal) {
     }
     let timer = setTimeout(fail, 7000)
     signal.addEventListener('abort', fail, { once: true })
-    video.addEventListener('seeked', reached, { once: true })
+    if (!atTarget) video.addEventListener('seeked', reached, { once: true })
     video.addEventListener('error', fail, { once: true })
     if (
       typeof video.requestVideoFrameCallback === 'function' &&
@@ -308,6 +314,13 @@ export function seek(video: HTMLVideoElement, t: number, signal: AbortSignal) {
       } catch {
         // Some video implementations expose the API but reject the request.
       }
+    }
+    // The first draw can still be black after loadeddata or show the old
+    // surface just after a trim. Wait for presentation without starting a
+    // second seek, which could move a boundary frame.
+    if (atTarget) {
+      reached()
+      return
     }
     try {
       video.currentTime = t
@@ -347,7 +360,7 @@ export async function scan(
     hidden = false
   try {
     for (const t of times) {
-      if (video) await seek(input, t, signal)
+      if (video) await seek(input, t, signal, total === 0)
       if (signal.aborted) throw abort()
       const time = Math.round((t - start) * 1000)
       const detected = await detector.detect(input, time)

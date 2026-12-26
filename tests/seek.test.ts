@@ -127,6 +127,107 @@ describe('測定中の動画の読み出し', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it.each([0, 1.5])(
+    '分析開始時に %s 秒で停止していれば再移動せず、動画の更新と再描画を待つ',
+    async (t) => {
+      const { video, ctrl, notify } = withVideoFrames()
+      const move = vi.fn()
+      Object.defineProperty(video, 'currentTime', { get: () => t, set: move })
+      const draw = vi.fn()
+      const pending = seek(video, t, ctrl.signal, true).then(draw)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(draw).not.toHaveBeenCalled()
+      notify()
+      await vi.advanceTimersByTimeAsync(16)
+      expect(draw).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(16)
+      expect(draw).toHaveBeenCalledOnce()
+      await pending
+      expect(move).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    },
+  )
+
+  it('分析開始時に移動が必要なら、移動完了後の描画待ちを重ねない', async () => {
+    const { video, ctrl, emit, notify } = withVideoFrames()
+    const draw = vi.fn()
+    const pending = seek(video, 1.5, ctrl.signal, true).then(draw)
+    expect(video.currentTime).toBe(1.5)
+    emit('seeked')
+    await vi.advanceTimersByTimeAsync(32)
+    expect(draw).not.toHaveBeenCalled()
+    notify()
+    await vi.advanceTimersByTimeAsync(32)
+    expect(draw).toHaveBeenCalledOnce()
+    await pending
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('先頭コマの更新通知がないときは150msで通知待ちを切り上げて再描画を待つ', async () => {
+    const { video, ctrl, notify } = withVideoFrames()
+    const draw = vi.fn()
+    const pending = seek(video, 0, ctrl.signal, true).then(draw)
+    await vi.advanceTimersByTimeAsync(149)
+    expect(video.cancelVideoFrameCallback).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(41)
+    await vi.advanceTimersByTimeAsync(16)
+    expect(draw).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(16)
+    expect(draw).toHaveBeenCalledOnce()
+    await pending
+    notify()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('動画の更新通知に非対応なら先頭コマの再描画をすぐに待ち始める', async () => {
+    const { video, ctrl } = fixture()
+    const draw = vi.fn()
+    const pending = seek(video, 0, ctrl.signal, true).then(draw)
+    await vi.advanceTimersByTimeAsync(16)
+    expect(draw).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(16)
+    expect(draw).toHaveBeenCalledOnce()
+    await pending
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([false, true])(
+    '先頭コマの再描画が止まっても120msで待機を解除する（動画通知対応 %s）',
+    async (supportsFrames) => {
+      vi.stubGlobal('requestAnimationFrame', () => 21)
+      const { video, ctrl } = supportsFrames ? withVideoFrames() : fixture()
+      const draw = vi.fn()
+      const pending = seek(video, 0, ctrl.signal, true).then(draw)
+      if (supportsFrames) await vi.advanceTimersByTimeAsync(150)
+      await vi.advanceTimersByTimeAsync(119)
+      expect(draw).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(draw).toHaveBeenCalledOnce()
+      await pending
+      expect(vi.getTimerCount()).toBe(0)
+    },
+  )
+
+  it('先頭コマの更新通知待ち中に中止できる', async () => {
+    const { video, ctrl, notify } = withVideoFrames()
+    const pending = seek(video, 0, ctrl.signal, true)
+    await vi.advanceTimersByTimeAsync(16)
+    ctrl.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(41)
+    notify()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('先頭コマの描画待ち中に発生した動画エラーを伝える', async () => {
+    const { video, ctrl, emit } = fixture()
+    const pending = seek(video, 0, ctrl.signal, true)
+    emit('error')
+    await expect(pending).rejects.toThrow(badVideo)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it.each([0, 16])('移動完了後の描画待ちを %i ms で中止できる', async (ms) => {
     const { video, ctrl, emit } = fixture()
     const done = seek(video, 1, ctrl.signal).then(

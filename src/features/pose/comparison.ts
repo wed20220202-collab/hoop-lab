@@ -11,7 +11,7 @@ import {
 } from './math'
 
 function interruptedShot(a: Analysis) {
-  return shoot(a.mode) && a.direction === 'side' && !!a.detail && interruptedDip(a.detail)
+  return !!a.detail && interruptedDip(a.detail, a)
 }
 
 export function reviewShot(a: Analysis): Analysis {
@@ -37,7 +37,7 @@ export function isUnresolvedSideShot(a: Analysis): boolean {
     shoot(a.mode) &&
     a.direction === 'side' &&
     detail?.kind === 'video' &&
-    (interruptedDip(detail) ||
+    (interruptedDip(detail, a) ||
       !detail.phases.some((p) => p.label === '沈み込み' && p.t === detail.focus))
   )
 }

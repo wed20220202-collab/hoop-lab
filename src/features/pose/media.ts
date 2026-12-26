@@ -6,6 +6,8 @@ import {
   measureFrames,
   reviewRelease,
   shoot,
+  side,
+  visible,
   type Options,
   type Point,
   type PoseFrame,
@@ -27,6 +29,7 @@ import {
   type ArmView,
   type ArmWindow,
 } from './arm'
+import { reobservedWrist, wristGaps } from './wrist'
 import type { createEngine } from './engine'
 
 export const badVideo =
@@ -333,9 +336,10 @@ export async function scan(
   // The two views must not share temporal tracking state. Use the same
   // independent image detector for both, with one model allocation per scan.
   const sideShot = video && shoot(opt.mode) && opt.direction === 'side'
-  const detector = createDetector(video && !sideShot, width, height, signal)
+  let detector = createDetector(video && !sideShot, width, height, signal)
   const frames: PoseFrame[] = []
   const verified = new Set<number>()
+  const weakWrists = new Map<number, Point[]>()
   const mirrorKnees = new Map<number, number>()
   const reflectedReach = new Map<number, number>()
   const times = video ? sampleTimes(start, end, sideShot) : [start]
@@ -369,6 +373,7 @@ export async function scan(
           if (torso) {
             frame.p = torso
             verified.add(frame.t)
+            if (!visible(torso[15 + side(opt.hand)])) weakWrists.set(t, alternate[0])
             const k = reflectedKnee(torso, alternate[0], opt.hand, width, height)
             if (k != null) mirrorKnees.set(t, k)
           }
@@ -383,6 +388,41 @@ export async function scan(
     }
     if (!frames.length || (video && frames.length < total * 0.5))
       throw new Error(hidden ? errorText.hidden : errorText.empty)
+    // A second observation can recover a position, but cannot independently
+    // confirm peak angular velocity where the first pass missed the wrist.
+    const timingFrames = weakWrists.size ? frames.slice() : frames
+    if (video && weakWrists.size) {
+      const image = { width, height }
+      const gaps = wristGaps(frames, weakWrists, opt.hand, image)
+      if (gaps.length) {
+        // Keep only one model in memory. Restore an entire gap or none of it.
+        detector.close()
+        const full = createDetector(false, width, height, signal, true)
+        try {
+          for (const gap of gaps) {
+            const updates: PoseFrame[] = []
+            for (const { t, p } of gap) {
+              await seek(input, t, signal)
+              const time = Math.round((t - start) * 1000)
+              const main = await full.detect(input, time)
+              const mirror = await full.detect(input, time, true)
+              const arm = reobservedWrist(p, weakWrists.get(t)!, main, mirror, opt.hand, image)
+              if (!arm) break
+              updates.push({ t, p: arm })
+            }
+            if (updates.length === gap.length) {
+              for (const [i, f] of gap.entries()) frames[frames.indexOf(f)] = updates[i]
+            }
+          }
+        } catch (error) {
+          if (signal.aborted) throw abort()
+          if (!(error instanceof Error) || ![engineError, badVideo].includes(error.message)) throw error
+        } finally {
+          full.close()
+        }
+        detector = createDetector(false, width, height, signal)
+      }
+    }
     let result = analyze(
       { width, height, frames, start, end, kind: video ? 'video' : 'image', total },
       opt,
@@ -413,7 +453,7 @@ export async function scan(
           if (!(error instanceof Error) || ![engineError, badVideo].includes(error.message)) throw error
         }
       }
-      if (result.metrics.timing != null && !reliableTiming(result.detail, frames, opt.hand))
+      if (result.metrics.timing != null && !reliableTiming(result.detail, timingFrames, opt.hand))
         delete result.metrics.timing
       reviewRelease(result, opt, reflectedReach)
       onProgress(1)

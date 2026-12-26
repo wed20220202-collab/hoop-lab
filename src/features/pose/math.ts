@@ -343,15 +343,26 @@ export function conflictingExtension(
 
 export const releaseMetrics = ['extension', 'timing', 'hold', 'spread', 'attempts']
 
-// A rise established after tracking restarts cannot establish the lowest
-// point during the gap. A user-selected first frame has no preceding gap.
-export function interruptedDip(d: PoseDetail) {
+// A missing arm restarts shot tracking even when both legs remain visible.
+// The first frame after that gap may already be part of the upward drive.
+// A user-selected first frame has no preceding gap.
+export function interruptedDip(d: PoseDetail, opt: Options) {
+  if (!shoot(opt.mode) || opt.direction !== 'side') return false
   if (d.kind !== 'video' || !d.phases.some((p) => p.label === '沈み込み' && p.t === d.focus))
     return false
   // Some older summaries have phases but no saved frame sequence.
   if (!d.frames?.length) return false
   const i = d.frames.findIndex((f) => f.t === d.focus)
-  return i > 0 && d.focus - d.frames[i - 1].t > maxShotStep
+  if (i <= 0) return false
+  const prev = d.frames[i - 1]
+  if (d.focus - prev.t > maxShotStep) return true
+  const s = side(opt.hand)
+  if (visible(prev.p[13 + s]) && visible(prev.p[15 + s])) return false
+
+  // Use the same final coordinates and torso scale for new and saved results.
+  const seq = d.frames.map((f) => sample(f, d.width, d.height, opt))
+  const dip = seq[i]
+  return shotPoint(dip) && legsRising(dip, seq[i - 1], mean(seq.map((q) => q.scale).filter(Boolean)))
 }
 
 // Keep the measured frame and clip-wide readings. Use the same projection
@@ -552,12 +563,14 @@ function dipAtBottom(motion: ShotPoint[], dip: ShotPoint, mirrorKnees?: KneeChec
 }
 
 // Signal gates suppress tiny tracking fluctuations. They are not coaching norms.
+function legsRising(f: ShotPoint, from: Sample, scale: number) {
+  if (from.knee == null || !from.hip) return false
+  return f.knee - from.knee >= 9 && f.hip.y <= from.hip.y - 0.04 * scale
+}
+
 function liftedFrom(f: ShotPoint, dip: ShotPoint, scale: number) {
   return (
-    f.knee - dip.knee >= 9 &&
-    f.hip.y <= dip.hip.y - 0.04 * scale &&
-    f.elbow - dip.elbow >= 20 &&
-    f.wrist.y <= dip.wrist.y - 0.18 * scale
+    legsRising(f, dip, scale) && f.elbow - dip.elbow >= 20 && f.wrist.y <= dip.wrist.y - 0.18 * scale
   )
 }
 
@@ -819,7 +832,6 @@ export function measureFrames(
   )
   const detail = { ...input, frames, phases, focus }
   const metrics = { ...m, ...extra }
-  if (shoot(opt.mode) && opt.direction === 'side' && interruptedDip(detail))
-    return { ...withoutShotPhases(detail, metrics), confidence }
+  if (interruptedDip(detail, opt)) return { ...withoutShotPhases(detail, metrics), confidence }
   return { detail, metrics, confidence }
 }

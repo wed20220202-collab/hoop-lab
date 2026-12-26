@@ -1,10 +1,10 @@
 import { allowedMetrics, type CoachInput, type MetricKey } from './coachSchema'
-import { metricDelta, metricInfo } from './features/pose/math'
-import { anglePolicy, unreliable } from './features/pose/uncertainty'
+import { metricDelta, metricInfo, shoot } from './features/pose/math'
+import { angleLimit, anglePolicy, extensionNote, unreliable } from './features/pose/uncertainty'
 
 export { metricDelta }
 // Keep legacy feedback in backups, but never mix a previous interpretation with a new report.
-export const coachVersion = 'measured-v15:'
+export const coachVersion = 'measured-v16:'
 export const coachKey = (input: unknown) => coachVersion + JSON.stringify(input)
 export const signed = (value: number) => (value > 0 ? '+' : '') + value
 
@@ -33,7 +33,7 @@ export function coachFacts(input: CoachInput) {
     if (delta !== undefined) {
       row.previous = metricDelta(value, delta)
       row.delta = metricDelta(value, row.previous)
-      row.policy = anglePolicy(key, row.delta, review)
+      row.policy = anglePolicy(key, row.delta, review, shoot(input.mode) ? differences.elbow : undefined)
     }
     rows.push(row)
   }
@@ -82,6 +82,9 @@ export function coachFacts(input: CoachInput) {
   const summary = current.join('')
   const held = changes.filter((r) => r.policy === 'hold')
   const hasAngles = changes.some((r) => r.policy != null)
+  const endpointHold = held.some(
+    (r) => r.key === 'extension' && Math.abs(r.delta!) > angleLimit('extension')!,
+  )
   const comparisonNote = !hasAngles
     ? ''
     : review
@@ -92,7 +95,8 @@ export function coachFacts(input: CoachInput) {
             : held
                 .map((r) => (r.key === 'shoulder' ? '肩' : r.key === 'trunk' ? '体幹' : r.label))
                 .join('・') + 'の前回差') +
-          'は検出誤差を考慮して判定保留です。数値だけではフォームの良し悪しは分かりません。'
+          'は検出誤差を考慮して判定保留です。' +
+          (endpointHold ? extensionNote : '数値だけではフォームの良し悪しは分かりません。')
         : '角度の前回差は画面上の測定値です。差の大小や符号だけではフォームの良し悪しは分かりません。'
   const gapNote =
     gapHeld && kneeGap !== 0

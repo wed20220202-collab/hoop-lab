@@ -171,7 +171,8 @@ function CalculatedResults({
         </p>
       ) : prior && review !== priorReview ? (
         <p className="muted">
-          リリースの確認方法が異なるため、{releaseLabels}の前回差は表示しません。比較するには両方の動画を再解析してください。
+          リリースの確認方法が異なるため、{releaseLabels}
+          の前回差は表示しません。比較するには両方の動画を再解析してください。
         </p>
       ) : null}
       {sideShot && review !== 'ambiguous' && analysis.metrics.extension != null && !timing && (
@@ -238,6 +239,8 @@ function CalculatedResults({
                   前回差の絶対値が、体幹・肩で{angleLimit('trunk')}°、横から見た膝で{angleLimit('knee')}
                   °、 肘・肘の伸展量・正面の膝で{angleLimit('elbow')}
                   °以内なら、フォームが変わったかどうかの判定を保留します。
+                  {analysis.metrics.extension != null &&
+                    '伸展量の差がこれを超えても、沈み込み時とリリース推定時の肘角の前回差が両方とも目安の範囲内なら判定を保留します。'}
                   これらは見比べるための暫定的な目安で、測定精度を保証する値ではありません。
                 </p>
                 <p>

@@ -4,6 +4,7 @@ import { coachFacts, coachKey } from '../src/coachFacts'
 import { inputSchema } from '../src/coachSchema'
 import { packageStats } from '../src/components/Coach'
 import type { Analysis } from '../src/database'
+import { difference, manualDelta } from '../src/features/pose/guidance'
 import { anglePolicy } from '../src/features/pose/uncertainty'
 import { prepareCoach } from '../worker/src/coaching'
 
@@ -14,6 +15,62 @@ const base = {
   metrics: { leftKnee: 179.8, rightKnee: 179.3, trunk: 5.1, shoulder: 1.2 },
   differences: { leftKnee: -0.2, rightKnee: -0.3, trunk: 0.4, shoulder: 0.7 },
 } as const
+
+describe('伸展量の差に重なる二つの肘角のずれ', () => {
+  it.each(['shot', 'free'] as const)('%s で符号を残して端末とコーチの判定を合わせる', (mode) => {
+    const shot = (elbow: number, extension: number, at: number): Analysis => ({
+      at,
+      id: String(at),
+      mode,
+      hand: 'right',
+      direction: 'side',
+      confidence: 0.95,
+      advice: '',
+      metrics: { elbow, extension },
+    })
+    for (const sign of [-1, 1]) {
+      const old = shot(80, 70, 1)
+      const now = shot(80 - sign * 9, 70 + sign * 17, 2)
+      const result = { delta: sign * 17, policy: 'hold' }
+      expect(manualDelta(now, old, 'extension')).toEqual(result)
+      const text = difference(now, old, 'extension')
+      expect(text).toContain(sign > 0 ? '+17°' : '-17°')
+      expect(text).toContain('リリース推定時')
+      expect(text).not.toContain('差が15°以内')
+      const input = inputSchema.parse(packageStats(now, old))
+      const facts = coachFacts(input)
+      expect(facts.rows.find((r) => r.key === 'extension')).toMatchObject(result)
+      expect(facts.comparisonNote).toContain('沈み込み時')
+      const coach = prepareCoach(input)
+      expect(coach.context.changes.find((x) => x.includes('伸展量'))).toContain('判定保留')
+      const weak = { ...old, confidence: 0.79 }
+      expect(manualDelta(now, weak, 'extension')?.policy).toBe('review')
+      const reviewed = coachFacts(inputSchema.parse(packageStats(now, weak)))
+      expect(reviewed.rows.find((r) => r.key === 'extension')?.policy).toBe('review')
+    }
+  })
+  it('両端の境界を含め、一方だけが目安を超える差と欠測を区別する', () => {
+    for (const s of [-1, 1]) {
+      const compare = (swing: number, dip: number) => anglePolicy('extension', s * swing, false, s * dip)
+      expect(compare(30, -15)).toBe('hold')
+      expect(compare(21.1, -6.1)).toBe('hold')
+      expect(compare(21.11, -6.1)).toBe('measured')
+      expect(compare(20, -15.01)).toBe('measured')
+      expect(compare(17, 0)).toBe('measured')
+      expect(compare(15, 19)).toBe('hold')
+      expect(anglePolicy('extension', 17 * s)).toBe('measured')
+      expect(anglePolicy('spread', 17 * s, false, -9 * s)).toBe('measured')
+    }
+    const input = {
+      ...base,
+      metrics: { elbow: 75, extension: 80 },
+      differences: { elbow: -9, extension: 17 },
+    }
+    expect(coachFacts(input).rows.find((r) => r.key === 'extension')?.policy).toBe('measured')
+    const legacy = coachFacts({ ...input, mode: 'free', differences: { extension: 17 } })
+    expect(legacy.rows.find((r) => r.key === 'extension')?.policy).toBe('measured')
+  })
+})
 
 describe('角度の判定を保留しても計測値を残す', () => {
   it.each([

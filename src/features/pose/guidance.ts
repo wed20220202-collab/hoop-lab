@@ -1,7 +1,7 @@
 import type { Analysis } from '../../database'
 import { comparableMetric, isReleaseMetric, releaseReview, sameReference } from './comparison'
 import { labelOf, metricDelta, metricInfo, shoot, type Metrics, type Options } from './math'
-import { angleLimit, anglePolicy, unreliable } from './uncertainty'
+import { angleLimit, anglePolicy, extensionNote, unreliable } from './uncertainty'
 
 type Reading = Options & { metrics: Metrics; confidence?: number; detail?: Analysis['detail'] }
 
@@ -9,7 +9,11 @@ export function manualDelta(now: Analysis, old: Analysis, key: string) {
   if (!comparableMetric(now, old, key)) return
   const delta = metricDelta(now.metrics[key], old.metrics[key])
   if (!Number.isFinite(delta)) return
-  const policy = anglePolicy(key, delta, unreliable(now) || unreliable(old))
+  const dipDelta =
+    key === 'extension' && shoot(now.mode) && comparableMetric(now, old, 'elbow')
+      ? metricDelta(now.metrics.elbow, old.metrics.elbow)
+      : undefined
+  const policy = anglePolicy(key, delta, unreliable(now) || unreliable(old), dipDelta)
   return { delta, policy }
 }
 
@@ -48,6 +52,8 @@ export function difference(now: Analysis, old?: Analysis, selected?: string) {
     return (
       value + '骨格の検出が不確かなため、判定を保留します。両方の映像で関節の位置を確認してください。'
     )
+  if (policy === 'hold' && key === 'extension' && Math.abs(delta) > angleLimit(key)!)
+    return value + extensionNote + '両時点の検出誤差が重なるため、伸展量の変化は判定保留です。'
   if (policy === 'hold')
     return value + '差が' + angleLimit(key) + '°以内のため、検出誤差を考慮して判定を保留します。'
   return policy === 'measured' ? value + 'この差だけではフォームの良し悪しは判断できません。' : value

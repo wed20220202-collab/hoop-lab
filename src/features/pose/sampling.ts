@@ -33,6 +33,20 @@ export function sampleTimes(start: number, end: number, independentImages = fals
 type XY = { x: number; y: number }
 const distance = (a: XY, b: XY) => Math.hypot(a.x - b.x, a.y - b.y)
 
+// A single tilted skeleton can miss the duplicate check. Compare each
+// shoulder with the hip on that side and require all visible ankles above
+// both hips, with at least one leg in reverse order.
+export function invertedShooter(p: Point[]) {
+  if (![11, 12, 23, 24].every((i) => visible(p[i]))) return false
+  const upperHip = Math.min(p[23].y, p[24].y)
+  if (p[11].y <= p[23].y || p[12].y <= p[24].y) return false
+  if ([p[27], p[28]].some((ankle) => visible(ankle) && ankle.y >= upperHip)) return false
+  return [0, 1].some((s) => {
+    const knee = p[25 + s], ankle = p[27 + s]
+    return visible(knee) && visible(ankle) && p[23 + s].y > knee.y && knee.y > ankle.y
+  })
+}
+
 function body(p: Point[], w: number, h: number) {
   if (![11, 12, 23, 24].every((i) => visible(p[i]))) return
   const centre = (i: number) => ({

@@ -15,6 +15,7 @@ import {
 import {
   reflectedKnee,
   invertedArtifact,
+  invertedShooter,
   reflectedWristHeight,
   sampleTimes,
   verifyTorso,
@@ -372,14 +373,16 @@ export async function scan(
         t - previous.t <= 0.65 &&
         invertedArtifact(detected, previous.p, width, height, t - previous.t)
       const poses = skip ? [] : detected
-      const problem = checkPose(poses)
+      let problem = checkPose(poses)
       if (problem === errorText.multiple) throw new Error(problem)
+      const alternate = sideShot && !problem ? await detector.detect(input, time, true) : undefined
+      if (alternate && alternate.length > 1) throw new Error(errorText.multiple)
+      // Check both views for extra people before discarding a single inverted pose.
+      if (alternate && invertedShooter(poses[0])) problem = errorText.hidden
       if (problem === errorText.hidden) hidden = true
       const frame = problem ? undefined : { t, p: poses[0] }
       if (frame) {
-        if (sideShot) {
-          const alternate = await detector.detect(input, time, true)
-          if (alternate.length > 1) throw new Error(errorText.multiple)
+        if (alternate) {
           const reach = reflectedWristHeight(alternate[0], opt.hand, width, height)
           if (reach != null) reflectedReach.set(t, reach)
           const torso = verifyTorso(frame.p, alternate[0], opt.hand, width, height)

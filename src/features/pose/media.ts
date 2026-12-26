@@ -436,11 +436,13 @@ export async function scan(
         detector = createDetector(false, width, height, signal)
       }
     }
+    const interrupted = new Set<number>()
     let result = analyze(
       { width, height, frames, start, end, kind: video ? 'video' : 'image', total },
       opt,
       mirrorKnees,
       reflectedReach,
+      { verified, interrupted },
     )
     if (sideShot) {
       const torsoVerified = verified.has(result.detail.focus)
@@ -466,7 +468,7 @@ export async function scan(
           if (!(error instanceof Error) || ![engineError, badVideo].includes(error.message)) throw error
         }
       }
-      if (result.metrics.timing != null && !reliableTiming(result.detail, timingFrames, opt.hand))
+      if (result.metrics.timing != null && !reliableTiming(result.detail, timingFrames, opt.hand, interrupted))
         delete result.metrics.timing
       reviewRelease(result, opt, reflectedReach)
       onProgress(1)

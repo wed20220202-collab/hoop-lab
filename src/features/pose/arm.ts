@@ -41,12 +41,17 @@ function sameShortSegment(a: ArmView, b: ArmView, image: Dimensions) {
 
 // A single unstable elbow angle can manufacture a peak in angular velocity.
 // Keep the measured endpoints, but withhold the derived timing in this case.
-export function reliableTiming(d: PoseDetail, original: PoseFrame[], hand: Hand) {
+export function reliableTiming(
+  d: PoseDetail,
+  original: PoseFrame[],
+  hand: Hand,
+  interrupted?: ReadonlySet<number>,
+) {
   const release = d.phases.find((p) => p.label === 'リリース推定')?.t
   if (release == null) return false
   return d.frames.every((frame, i) => {
     if (frame.t < d.focus || frame.t > release) return true
-    if (frame.t !== original[i]?.t) return false
+    if (frame.t !== original[i]?.t || interrupted?.has(frame.t)) return false
     const raw = restoreArm([original[i].p], hand, 0, d)
     const measured = restoreArm([frame.p], hand, 0, d)
     return raw && measured && !sameShortSegment(raw, measured, d)

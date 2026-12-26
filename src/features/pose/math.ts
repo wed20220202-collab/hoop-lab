@@ -803,27 +803,73 @@ export function shotMotion(
   return { phases, extra }
 }
 
+type ArmReview = { verified: ReadonlySet<number>; interrupted: Set<number> }
+
+// An isolated jump below the shoulder can make the smoother reject a real
+// rise one sample earlier. Keep the original elbow and wrist on both sides
+// only if the reflection supports both and the filter displaced one of them.
+// Never substitute reflected coordinates or reconstruct the middle frame.
+function protectRaisedArms(
+  input: Pick<PoseDetail, 'frames' | 'width' | 'height'>,
+  filtered: PoseFrame[],
+  opt: Options,
+  reflected: ReadonlyMap<number, number>,
+  review: ArmReview,
+) {
+  const height = (f: PoseFrame) => {
+    const q = sample(f, input.width, input.height, opt)
+    return shotPoint(q) ? reach(q) / q.scale : undefined
+  }
+  const tolerance = 0.2
+  const series = input.frames.map((f, i) => {
+    const mirror = reflected.get(f.t)
+    if (mirror == null || !(mirror > 0)) return
+    const raw = height(f)
+    const smoothHeight = height(filtered[i])
+    if (raw == null || smoothHeight == null) return
+    return {
+      t: f.t,
+      raw,
+      agrees: Math.abs(raw - mirror) <= tolerance,
+      stable: Math.abs(smoothHeight - mirror) <= tolerance,
+    }
+  })
+  const s = side(opt.hand)
+  for (let i = 1; i < series.length - 1; i++) {
+    const a = series[i - 1],
+      b = series[i],
+      c = series[i + 1]
+    if (!a || !b || !c || c.t - a.t > 0.2 + 1e-9) continue
+    const left = b.t - a.t, right = c.t - b.t
+    if (Math.min(left, right) <= 0 || Math.max(left, right) > 1.5 * Math.min(left, right)) continue
+    if (
+      b.raw >= 0 || b.agrees || !b.stable ||
+      !a.agrees || !c.agrees || (a.stable && c.stable) ||
+      Math.min(a.raw, c.raw) <= tolerance ||
+      !review.verified.has(a.t) || !review.verified.has(c.t)
+    ) continue
+    for (const j of [i - 1, i + 1]) {
+      for (const k of [13 + s, 15 + s]) filtered[j].p[k] = input.frames[j].p[k]
+    }
+    review.interrupted.add(b.t)
+  }
+}
+
 export function analyze(
   input: Omit<PoseDetail, 'focus' | 'phases'>,
   opt: Options,
   mirrorKnees?: KneeChecks,
   reflectedReach?: ReadonlyMap<number, number>,
+  armReview?: ArmReview,
 ) {
   if (!input.frames.length) throw new Error(errorText.empty)
   if (input.frames.some((f, i) => i > 0 && !checkTrack(input.frames[i - 1], f)))
     throw new Error(errorText.track)
-  return measureFrames(
-    {
-      ...input,
-      frames: smooth(
-        input.frames,
-        input.kind === 'video' && opt.direction === 'side' && shoot(opt.mode),
-      ),
-    },
-    opt,
-    mirrorKnees,
-    reflectedReach,
-  )
+  const sideShot = input.kind === 'video' && opt.direction === 'side' && shoot(opt.mode)
+  const frames = smooth(input.frames, sideShot)
+  if (sideShot && armReview && reflectedReach)
+    protectRaisedArms(input, frames, opt, reflectedReach, armReview)
+  return measureFrames({ ...input, frames }, opt, mirrorKnees, reflectedReach)
 }
 
 // Measurement and overlay must see identical coordinates. The second pass

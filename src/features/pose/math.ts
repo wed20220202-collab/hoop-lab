@@ -393,6 +393,45 @@ export function reviewElbowMetrics(d: PoseDetail, opt: Options, metrics: Metrics
   return kept
 }
 
+// A swinging knee can be more flexed than the knee under load. Do not
+// compare that step as the dip if the feet spread while the torso keeps
+// descending and the shooting arm is still folding into the set position.
+function steppingDip(d: PoseDetail, opt: Options, index: number) {
+  const release = d.phases.find((p) => p.label === 'リリース推定')?.t
+  if (release == null) return false
+  const dip = sample(d.frames[index], d.width, d.height, opt)
+  if (!shotPoint(dip) || !dip.left || !dip.right || reach(dip) >= 0) return false
+  const { scale } = dip
+  // Match the outer edges in image space. The detector can swap the feet as they cross.
+  const low = Math.min(dip.left.x, dip.right.x)
+  const high = Math.max(dip.left.x, dip.right.x)
+  let peak = dip.knee
+  let prior = false
+  let last = dip.t
+  for (let j = index + 1; j < d.frames.length; j++) {
+    const f = d.frames[j]
+    if (f.t >= release || f.t - last > maxShotStep) break
+    const q = sample(f, d.width, d.height, opt)
+    if (!shotPoint(q) || !q.left || !q.right) break
+    const left = Math.min(q.left.x, q.right.x)
+    const right = Math.max(q.left.x, q.right.x)
+    const step =
+      right - left >= high - low + 0.2 * scale &&
+      Math.max(low - left, right - high) >= 0.2 * scale &&
+      q.hip.y >= dip.hip.y + 0.04 * scale &&
+      q.shoulder.y >= dip.shoulder.y + 0.04 * scale &&
+      dip.elbow - q.elbow >= 20 &&
+      reach(q) - reach(dip) >= 0.18 * scale
+    // Require consecutive observations and a renewed knee bend. Neither a
+    // broad stance nor a single misplaced ankle establishes a second bend.
+    if (prior && step && peak - q.knee >= 9 && peak - dip.knee >= 9) return true
+    prior = step
+    peak = Math.max(peak, q.knee)
+    last = f.t
+  }
+  return false
+}
+
 // A missing arm restarts shot tracking even when both legs remain visible.
 // The first frame after that gap may already be part of the upward drive.
 // A user-selected first frame has no preceding gap.
@@ -405,7 +444,7 @@ export function interruptedDip(d: PoseDetail, opt: Options) {
   const i = d.frames.findIndex((f) => f.t === d.focus)
   if (i <= 0) return false
   const prev = d.frames[i - 1]
-  if (d.focus - prev.t > maxShotStep) return true
+  if (d.focus - prev.t > maxShotStep || steppingDip(d, opt, i)) return true
   const s = side(opt.hand)
   if (visible(prev.p[13 + s]) && visible(prev.p[15 + s])) return false
 

@@ -1,5 +1,6 @@
 import {
   angle,
+  minArmSegment,
   project,
   round,
   side,
@@ -22,11 +23,10 @@ export type ArmWindow = { x: number; y: number; size: number }
 export type ArmRecovery = { windows: ArmWindow[]; expected: ArmView }
 
 const scales = [1.25, 1.5, 1.75, 2, 2.5]
-const minSegment = 0.2
 
 function shortSegments(a: ArmView, image: Dimensions) {
   const dist = (p: Point, q: Point) => Math.hypot((p.x - q.x) * image.width, (p.y - q.y) * image.height)
-  const min = minSegment * dist(a.shoulder, a.hip)
+  const min = minArmSegment * dist(a.shoulder, a.hip)
   return {
     upper: dist(a.shoulder, a.elbow) < min,
     forearm: dist(a.elbow, a.wrist) < min,
@@ -184,7 +184,7 @@ export function refineArm(
   if (!(trunk > 0.05 * height)) return
   const near = (a: Point, b: Point) => dist(a, b) <= 0.2 * trunk
   const longEnough = (a: Arm) =>
-    Math.min(dist(a.shoulder, a.elbow), dist(a.elbow, a.wrist)) >= minSegment * trunk
+    Math.min(dist(a.shoulder, a.elbow), dist(a.elbow, a.wrist)) >= minArmSegment * trunk
   const measure = (a: Arm) =>
     angle(
       project(a.shoulder, width, height),

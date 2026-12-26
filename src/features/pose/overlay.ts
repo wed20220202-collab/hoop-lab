@@ -1,5 +1,6 @@
 import {
   clamp,
+  compactArm,
   joints,
   jointAngle,
   labelOf,
@@ -50,6 +51,7 @@ export type Overlay = {
   mirror: boolean
   hand: Hand
   frontDribble?: boolean
+  sideShotVideo?: boolean
   trace?: PoseFrame[]
   reference?: PoseFrame
   refAspect?: number
@@ -78,6 +80,7 @@ export function draw(canvas: HTMLCanvasElement, o: Overlay) {
   const norm = (a: Point) => project(a, width, height, o.mirror)
   const points = p.map(norm)
   const joint = o.joint ?? 13 + s
+  const compact = o.sideShotVideo && compactArm(p, o.hand, o.width, o.height)
   const relevant =
     joints[joint] ??
     (joint >= 27
@@ -166,6 +169,9 @@ export function draw(canvas: HTMLCanvasElement, o: Overlay) {
       if (
         visible(q[joint]) &&
         visible(p[joint]) &&
+        (joint !== 13 + s ||
+          !o.sideShotVideo ||
+          (!compact && !compactArm(q, o.hand, height * (o.refAspect ?? width / height), height))) &&
         Math.hypot(points[joint].x - ghost[joint].x, points[joint].y - ghost[joint].y) > 10 * base
       )
         arrow(points[joint], ghost[joint], blue)
@@ -193,6 +199,7 @@ export function draw(canvas: HTMLCanvasElement, o: Overlay) {
   })
   if (o.preview) return
   for (const j of new Set([13 + s, 25 + s, joint])) {
+    if (compact && j === 13 + s) continue
     if (!joints[j] || (o.flagsOnly && j !== joint)) continue
     const value = jointAngle(p, j, o.width, o.height, o.frontDribble)
     if (value === null) continue
@@ -215,6 +222,10 @@ export function draw(canvas: HTMLCanvasElement, o: Overlay) {
     )
   }
   if (o.cue) {
+    if (compact && joint === 13 + s) {
+      tag('腕が重なるため角度は保留', { x: base * 4, y: height - base * 15 }, gray, 1)
+      return
+    }
     if (!visible(p[joint])) {
       tag('× 関節が隠れています', { x: base * 4, y: height - base * 15 }, gray, 1)
       return

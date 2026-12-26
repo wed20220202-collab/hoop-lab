@@ -7,6 +7,7 @@ import { coachFacts, coachKey, metricDelta, signed } from '../coachFacts'
 import { db, fmtDate, storageError, type Analysis } from '../database'
 import { metricInfo, modes, round } from '../features/pose/math'
 import {
+  compactShotElbow,
   comparableMetric,
   isReleaseMetric,
   isUnresolvedSideShot,
@@ -19,7 +20,10 @@ import {
 import { angleLimit, unreliable } from '../features/pose/uncertainty'
 import './coach.css'
 export const endpoint = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') || ''
-export function packageStats(a: Analysis, prev?: Analysis) {
+export function packageStats(analysis: Analysis, previous?: Analysis) {
+  return reviewedStats(reviewShot(analysis), previous && reviewShot(previous))
+}
+function reviewedStats(a: Analysis, prev?: Analysis) {
   const metrics: Record<string, number> = {},
     differences: Record<string, number> = {}
   const dipUnresolved = isUnresolvedSideShot(a)
@@ -97,6 +101,7 @@ function CalculatedResults({
   const comparable = [...facts.rows.filter((r) => r.previous != null && r.delta != null), ...deviceOnly]
   const timing = facts.rows.find((r) => r.key === 'timing')
   const point = referencePoint(analysis)
+  const compact = compactShotElbow(analysis)
   const sideShot = analysis.detail?.sideShot
   const review = releaseReview(analysis.detail)
   const prior = previous && sameReference(analysis, previous) ? previous : undefined
@@ -135,7 +140,13 @@ function CalculatedResults({
             : '肩と腰の位置を反転映像で確認できません。体幹の角度は参考値です。骨格の位置を確認してください。'}
         </p>
       )}
-      {sideShot?.version === 3 && (
+      {compact && (
+        <p className="ps-warning">
+          「{point}」で肩・肘・手首を見分けにくいため、この時点の肘の角度と伸展量
+          {prior && '、その前回差'}は表示しません。
+        </p>
+      )}
+      {!compact && sideShot?.version === 3 && (
         <p className={sideShot.armVerified ? 'muted' : 'ps-warning'}>
           {!sideShot.torsoVerified && '角度は画面上の推定値です。'}「{point}」で
           {sideShot.armVerified
@@ -143,10 +154,16 @@ function CalculatedResults({
             : '肩・肘・手首の位置を再確認できなかったため、元の推定値を表示しています。映像と骨格を見比べてください。'}
         </p>
       )}
+      {!compact && prior && compactShotElbow(prior) && (
+        <p className="muted">
+          前回は肩・肘・手首を見分けにくいため、「{point}」の肘の角度や伸展量の前回差は表示しません。
+        </p>
+      )}
       {review === 'ambiguous' ? (
         <p className="ps-warning">
           手首がさらに上がり、肘が再び伸びて見えるため、リリースとフォロースルーの時点を特定できませんでした。
-          沈み込みの角度は残し、{releaseLabels}は表示しません。
+          {!compact && '沈み込みの角度は残し、'}
+          {releaseLabels}は表示しません。
         </p>
       ) : priorReview === 'ambiguous' ? (
         <p className="muted">
@@ -328,13 +345,14 @@ function ResponseCard({ data: d }: { data: Feedback }) {
 }
 export function Coach({ analysis, previous }: { analysis: Analysis; previous?: Analysis | null }) {
   const a = reviewShot(analysis)
-  const input = packageStats(a, previous ?? undefined)
+  const prior = previous ? reviewShot(previous) : undefined
+  const input = reviewedStats(a, prior)
   const checked = inputSchema.safeParse(input)
   const key = coachKey(input)
   return (
     <>
       {checked.success && (
-        <CalculatedResults facts={coachFacts(checked.data)} analysis={a} previous={previous} />
+        <CalculatedResults facts={coachFacts(checked.data)} analysis={a} previous={prior} />
       )}
       <ExternalCoach key={key} cacheKey={key} analysis={a} input={input} valid={checked.success} />
     </>

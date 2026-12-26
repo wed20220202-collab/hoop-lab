@@ -15,6 +15,7 @@ import { award, fmtDate, type Analysis } from '../../database'
 import { Coach } from '../../components/Coach'
 import { difference, guidance, manualDelta } from './guidance'
 import {
+  compactShotElbow,
   comparableMetric,
   isReleaseMetric,
   isUnresolvedSideShot,
@@ -118,6 +119,7 @@ function Pane({
       mirror,
       hand: analysis.hand,
       frontDribble: analysis.mode === 'dribble' && analysis.direction === 'front',
+      sideShotVideo: video && analysis.direction === 'side' && shoot(analysis.mode),
       trace,
       joint,
       cue: small ? '' : cue,
@@ -141,6 +143,7 @@ function Pane({
     analysis.hand,
     analysis.mode,
     analysis.direction,
+    video,
   ])
   return (
     <div className="ps-pane">
@@ -258,6 +261,8 @@ export default function Results({ analysis, history, compare, media, flipped, on
   const stage = useRef<HTMLDivElement>(null)
   const comparing = !!previous && (view === 'compare' || view === 'split' || view === 'ghost')
   const comparable = comparing && sameReference(a, previous)
+  const compactComparison =
+    comparable && previous.id !== prior?.id && compactShotElbow(previous) && !compactShotElbow(a)
   const unresolved = isUnresolvedSideShot(a)
   const missingDip = comparing && (unresolved || isUnresolvedSideShot(previous))
   const progress = video && d.end > d.start ? clamp((player.t - d.start) / (d.end - d.start), 0, 1) : 0
@@ -518,6 +523,11 @@ export default function Results({ analysis, history, compare, media, flipped, on
                       ? '沈み込みの時点をそろえられないため、それぞれの計測値だけを表示します。'
                       : '計測条件が異なるため、数値は参考表示です。'}
                 </p>
+                {compactComparison && (
+                  <p className="ps-small">
+                    比較対象の映像で肩・肘・手首を見分けにくいため、沈み込み時の肘の角度と伸展量は比較できません。
+                  </p>
+                )}
                 <div className="ps-between ps-small">
                   <span>項目</span>
                   <span>今回　/　比較対象</span>

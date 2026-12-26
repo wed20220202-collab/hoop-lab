@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { db, dayKey, points } from './index'
 import { boardSchema } from '../features/learn/board'
 import { feedbackSchema } from '../coachSchema'
+import { compactShotElbow, reviewShot } from '../features/pose/comparison'
+import { guidance } from '../features/pose/guidance'
 import { modes, metricInfo } from '../features/pose/math'
 const id = z.string().min(1).max(100),
   text = z.string().max(200),
@@ -165,7 +167,10 @@ export async function csv() {
     ])
   for (const s of shots)
     rows.push(['シュート', iso(s.at), s.type, s.area, Number(s.made), '成功=1', s.context, '', '', ''])
-  for (const a of forms)
+  for (const saved of forms) {
+    const a = reviewShot(saved)
+    const advice =
+      a !== saved || compactShotElbow(a) ? guidance(a, a.detail?.kind === 'video').advice : a.advice
     for (const [k, v] of Object.entries(a.metrics)) {
       const m = metricInfo(k, a.hand)
       rows.push([
@@ -175,12 +180,13 @@ export async function csv() {
         m.label,
         v,
         m.unit,
-        a.advice,
+        advice,
         a.confidence,
         a.hand,
         a.direction,
       ])
     }
+  }
   return '\uFEFF' + rows.map((r) => r.map(cell).join(',')).join('\r\n')
 }
 export function download(s: string, format: 'csv' | 'json') {

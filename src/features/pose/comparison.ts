@@ -1,5 +1,7 @@
 import type { Analysis } from '../../database'
 import {
+  compactArm,
+  reviewElbowMetrics,
   interruptedDip,
   withoutShotPhases,
   metricDelta,
@@ -15,8 +17,17 @@ function interruptedShot(a: Analysis) {
 }
 
 export function reviewShot(a: Analysis): Analysis {
-  if (!a.detail || !interruptedShot(a)) return a
-  return { ...a, ...withoutShotPhases(a.detail, a.metrics) }
+  if (!a.detail) return a
+  const metrics = reviewElbowMetrics(a.detail, a, a.metrics)
+  if (interruptedShot(a)) return { ...a, ...withoutShotPhases(a.detail, metrics) }
+  return a.metrics === metrics ? a : { ...a, metrics }
+}
+
+export function compactShotElbow(a: Pick<Analysis, 'detail' | 'direction' | 'hand' | 'mode'>) {
+  const d = a.detail
+  if (!shoot(a.mode) || a.direction !== 'side' || d?.kind !== 'video') return false
+  const f = d.frames?.find((q) => q.t === d.focus)
+  return !!f && compactArm(f.p, a.hand, d.width, d.height)
 }
 
 export function referencePoint(a: Analysis) {
@@ -65,6 +76,14 @@ export const isReleaseMetric = (key: string) => releaseMetrics.includes(key)
 // recordings without a release check can still be compared with each other.
 export function comparableMetric(a: Analysis, b: Analysis, key: string) {
   if (!sameReference(a, b)) return false
+  if (
+    ['elbow', 'setupElbow', 'extension', 'timing', 'hold', 'spread'].includes(key) &&
+    [a, b].some(
+      (r) =>
+        r.detail && r.metrics[key] != null && reviewElbowMetrics(r.detail, r, r.metrics)[key] == null,
+    )
+  )
+    return false
   if (isReleaseMetric(key)) {
     const review = releaseReview(a.detail)
     if (review === 'ambiguous' || review !== releaseReview(b.detail)) return false

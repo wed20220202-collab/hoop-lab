@@ -343,6 +343,56 @@ export function conflictingExtension(
 
 export const releaseMetrics = ['extension', 'timing', 'hold', 'spread', 'attempts']
 
+// A foreshortened upper arm alone can still have a useful projection. Only
+// withhold the angle if all three landmarks fit within the arm review's
+// minimum segment length, including the shoulder-to-wrist distance.
+export const minArmSegment = 0.2
+export function compactArm(p: Point[], hand: Hand, width: number, height: number) {
+  const s = side(hand)
+  const [a, b, c, hip] = [11, 13, 15, 23].map((i) => p[i + s])
+  if (![a, b, c, hip].every(visible)) return false
+  const dist = (u: Point, v: Point) => Math.hypot((u.x - v.x) * width, (u.y - v.y) * height)
+  const torso = dist(a, hip)
+  return torso > 0.05 * height && Math.max(dist(a, b), dist(b, c), dist(a, c)) < minArmSegment * torso
+}
+
+// Evaluate final image coordinates after phase selection. Removing a point
+// before tracking could turn a brief overlap into a different shot.
+export function reviewElbowMetrics(d: PoseDetail, opt: Options, metrics: Metrics) {
+  if (d.kind !== 'video' || opt.direction !== 'side' || !shoot(opt.mode) || !d.frames?.length)
+    return metrics
+  const setup = d.phases.find((p) => p.label === 'セット')?.t
+  const release = d.phases.find((p) => p.label === 'リリース推定')?.t
+  let kept = metrics
+  function omit(key: string) {
+    if (kept[key] == null) return
+    if (kept === metrics) kept = { ...metrics }
+    delete kept[key]
+  }
+  for (const { t, p } of d.frames) {
+    if (
+      t !== setup &&
+      t !== d.focus &&
+      t !== release &&
+      metrics.spread == null &&
+      !(metrics.timing != null && release != null && t >= d.focus && t <= release)
+    )
+      continue
+    if (!compactArm(p, opt.hand, d.width, d.height)) continue
+    if (t === setup) omit('setupElbow')
+    if (t === d.focus) omit('elbow')
+    if (t === d.focus || t === release) {
+      omit('extension')
+      omit('timing')
+    }
+    if (t === release) omit('hold')
+    if (release != null && t > d.focus && t < release) omit('timing')
+    // The endpoints of subsequent attempts are not stored individually.
+    if (t === d.focus || release == null || t >= release) omit('spread')
+  }
+  return kept
+}
+
 // A missing arm restarts shot tracking even when both legs remain visible.
 // The first frame after that gap may already be part of the upward drive.
 // A user-selected first frame has no preceding gap.
@@ -831,7 +881,7 @@ export function measureFrames(
     2,
   )
   const detail = { ...input, frames, phases, focus }
-  const metrics = { ...m, ...extra }
+  const metrics = reviewElbowMetrics(detail, opt, { ...m, ...extra })
   if (interruptedDip(detail, opt)) return { ...withoutShotPhases(detail, metrics), confidence }
   return { detail, metrics, confidence }
 }

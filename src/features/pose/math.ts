@@ -1,3 +1,5 @@
+import { angleLimit } from './uncertainty'
+
 // Geometry in image space. No fixed target angles or physical force estimates.
 export const modes = {
   shot: 'シュートフォーム',
@@ -401,8 +403,43 @@ function isGather(first: Attempt, next: Attempt, scale: number) {
   return reach(next.dip) > reach(f) + 0.18 * scale
 }
 
+type KneeChecks = ReadonlyMap<number, number>
+
+// Two neighbouring samples can straddle the bottom of the same bend.
+// Break a close tie only when the hip and a separate mirrored view agree.
+function dipAtBottom(motion: ShotPoint[], dip: ShotPoint, mirrorKnees?: KneeChecks) {
+  const observed = mirrorKnees?.get(dip.t)
+  const limit = angleLimit('knee')
+  if (observed == null || limit == null || Math.abs(observed - dip.knee) > limit) return dip
+  const i = motion.indexOf(dip)
+  for (const j of [i - 1, i + 1]) {
+    const q = motion[j]
+    if (!q || q.knee - dip.knee > limit / 2 || q.hip.y <= dip.hip.y) continue
+    const other = mirrorKnees?.get(q.t)
+    if (other == null || other >= observed || Math.abs(other - q.knee) > limit) continue
+    const a = motion[Math.min(i, j) - 1]
+    const b = motion[Math.max(i, j) + 1]
+    if (!a || !b) continue
+    const earlier = motion[Math.min(i, j)],
+      later = motion[Math.max(i, j)]
+    if (Math.max(earlier.t - a.t, later.t - earlier.t, b.t - later.t) > 0.1 + 1e-6) continue
+    if (a.knee <= q.knee || b.knee <= q.knee || a.hip.y >= dip.hip.y || b.hip.y >= dip.hip.y) continue
+    return q
+  }
+  return dip
+}
+
 // Signal gates suppress tiny tracking fluctuations. They are not coaching norms.
-function shotAttempts(samples: Sample[], scale: number) {
+function liftedFrom(f: ShotPoint, dip: ShotPoint, scale: number) {
+  return (
+    f.knee - dip.knee >= 9 &&
+    f.hip.y <= dip.hip.y - 0.04 * scale &&
+    f.elbow - dip.elbow >= 20 &&
+    f.wrist.y <= dip.wrist.y - 0.18 * scale
+  )
+}
+
+function shotAttempts(samples: Sample[], scale: number, mirrorKnees?: KneeChecks) {
   const attempts: Attempt[] = []
   // A short pause near the forehead can precede the main elbow extension.
   // Follow the wrist relative to the shoulder, even as a jumper descends.
@@ -444,20 +481,24 @@ function shotAttempts(samples: Sample[], scale: number) {
     motion.push(f)
     motion = motion.filter((q) => f.t - q.t < 1.65)
     if (motion.length < 4 || f.wrist.y >= f.shoulder.y) continue
-    const dip = motion.reduce((a, b) => (a.knee < b.knee ? a : b))
-    if (
-      f.knee - dip.knee < 9 ||
-      f.hip.y > dip.hip.y - 0.04 * scale ||
-      f.elbow - dip.elbow < 20 ||
-      f.wrist.y > dip.wrist.y - 0.18 * scale
-    )
-      continue
+    const minimum = motion.reduce((a, b) => (a.knee < b.knee ? a : b))
+    if (!liftedFrom(f, minimum, scale)) continue
     const prev = motion[motion.length - 2]
     // A clip ending mid-rise cannot establish that extension has levelled off.
     const next = samples[index + 1]
-    if (!next || !shotPoint(next) || next.t - f.t > 0.32 || unresolved(f, index, dip)) continue
+    if (!next || !shotPoint(next) || next.t - f.t > 0.32 || unresolved(f, index, minimum)) continue
+    // Keep the original release and require a complete rise from either frame.
+    if (motion.indexOf(minimum) > motion.length - 3) continue
+    const candidate = dipAtBottom(motion, minimum, mirrorKnees)
+    const dip =
+      candidate !== minimum &&
+      motion.indexOf(candidate) <= motion.length - 3 &&
+      liftedFrom(f, candidate, scale) &&
+      !unresolved(f, index, candidate)
+        ? candidate
+        : minimum
     const rise = motion.slice(motion.indexOf(dip))
-    if (rise.length < 3 || f.elbow < prev.elbow - 5) continue
+    if (f.elbow < prev.elbow - 5) continue
     const arm = peakSpeed(rise, 'elbow'),
       leg = peakSpeed(rise, 'knee')
     if (!(arm.v > 0 && leg.v > 0)) continue
@@ -474,10 +515,10 @@ function shotAttempts(samples: Sample[], scale: number) {
   return attempts
 }
 
-export function shotMotion(samples: Sample[], scale: number) {
+export function shotMotion(samples: Sample[], scale: number, mirrorKnees?: KneeChecks) {
   const phases: Phase[] = [],
     extra: Metrics = {}
-  const attempts = shotAttempts(samples, scale)
+  const attempts = shotAttempts(samples, scale, mirrorKnees)
   const swings = attempts.map(({ end, dip }) => round(end.elbow - dip.elbow))
   if (attempts.length) {
     const { motion, dip, end: f, timing } = attempts[0]
@@ -519,7 +560,11 @@ export function shotMotion(samples: Sample[], scale: number) {
   return { phases, extra }
 }
 
-export function analyze(input: Omit<PoseDetail, 'focus' | 'phases'>, opt: Options) {
+export function analyze(
+  input: Omit<PoseDetail, 'focus' | 'phases'>,
+  opt: Options,
+  mirrorKnees?: KneeChecks,
+) {
   if (!input.frames.length) throw new Error(errorText.empty)
   if (input.frames.some((f, i) => i > 0 && !checkTrack(input.frames[i - 1], f)))
     throw new Error(errorText.track)
@@ -532,12 +577,17 @@ export function analyze(input: Omit<PoseDetail, 'focus' | 'phases'>, opt: Option
       ),
     },
     opt,
+    mirrorKnees,
   )
 }
 
 // Measurement and overlay must see identical coordinates. The second pass
 // revisits the decoded frame, so never apply temporal smoothing a second time.
-export function measureFrames(input: Omit<PoseDetail, 'focus' | 'phases'>, opt: Options) {
+export function measureFrames(
+  input: Omit<PoseDetail, 'focus' | 'phases'>,
+  opt: Options,
+  mirrorKnees?: KneeChecks,
+) {
   const frames = input.frames
   const seq = frames.map((f) => sample(f, input.width, input.height, opt))
   const scales = seq.map((q) => q.scale).filter(Boolean)
@@ -582,7 +632,7 @@ export function measureFrames(input: Omit<PoseDetail, 'focus' | 'phases'>, opt: 
     const selected = representative(seq, opt.mode)
     if (selected) phases.push(selected)
     if (shoot(opt.mode) && opt.direction === 'side') {
-      const result = shotMotion(seq, scale)
+      const result = shotMotion(seq, scale, mirrorKnees)
       phases = result.phases
       extra = { ...extra, ...result.extra }
     }

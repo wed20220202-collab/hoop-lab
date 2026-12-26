@@ -10,7 +10,13 @@ import {
   type Point,
   type PoseFrame,
 } from './math'
-import { invertedArtifact, reflectedWristHeight, sampleTimes, verifyTorso } from './sampling'
+import {
+  reflectedKnee,
+  invertedArtifact,
+  reflectedWristHeight,
+  sampleTimes,
+  verifyTorso,
+} from './sampling'
 import {
   armViews,
   recoveryWindows,
@@ -330,6 +336,7 @@ export async function scan(
   const detector = createDetector(video && !sideShot, width, height, signal)
   const frames: PoseFrame[] = []
   const verified = new Set<number>()
+  const mirrorKnees = new Map<number, number>()
   const reflectedReach = new Map<number, number>()
   const times = video ? sampleTimes(start, end, sideShot) : [start]
   let total = 0,
@@ -362,6 +369,8 @@ export async function scan(
           if (torso) {
             frame.p = torso
             verified.add(frame.t)
+            const k = reflectedKnee(torso, alternate[0], opt.hand, width, height)
+            if (k != null) mirrorKnees.set(t, k)
           }
         }
         const last = frames[frames.length - 1]
@@ -377,6 +386,7 @@ export async function scan(
     let result = analyze(
       { width, height, frames, start, end, kind: video ? 'video' : 'image', total },
       opt,
+      mirrorKnees,
     )
     if (sideShot) {
       const torsoVerified = verified.has(result.detail.focus)
@@ -389,6 +399,7 @@ export async function scan(
             result,
             frames,
             verified,
+            mirrorKnees,
             detector,
             signal,
             onProgress,
@@ -417,6 +428,7 @@ async function recheckArm(
   first: ReturnType<typeof analyze>,
   original: PoseFrame[],
   verified: Set<number>,
+  mirrorKnees: ReadonlyMap<number, number>,
   detector: ReturnType<typeof createDetector>,
   signal: AbortSignal,
   onProgress: (progress: number, frame?: PoseFrame) => void,
@@ -481,6 +493,7 @@ async function recheckArm(
     const refined = measureFrames(
       { width, height, frames: corrected, start, end, kind: 'video', total },
       opt,
+      mirrorKnees,
     )
     // Never switch to another movement or definition of the comparison frame.
     const next = refined.detail

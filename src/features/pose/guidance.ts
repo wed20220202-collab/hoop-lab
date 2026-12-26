@@ -1,9 +1,9 @@
 import type { Analysis } from '../../database'
-import { comparableMetric, sameReference } from './comparison'
+import { comparableMetric, isReleaseMetric, releaseReview, sameReference } from './comparison'
 import { labelOf, metricDelta, metricInfo, shoot, type Metrics, type Options } from './math'
 import { angleLimit, anglePolicy, unreliable } from './uncertainty'
 
-type Reading = Options & { metrics: Metrics; confidence?: number }
+type Reading = Options & { metrics: Metrics; confidence?: number; detail?: Analysis['detail'] }
 
 export function manualDelta(now: Analysis, old: Analysis, key: string) {
   if (!comparableMetric(now, old, key)) return
@@ -21,11 +21,22 @@ export function difference(now: Analysis, old?: Analysis, selected?: string) {
       (k) => Number.isFinite(now.metrics[k]) && Number.isFinite(old.metrics[k]),
     )
   if (!key) return ''
-  if (key === 'timing' && sameReference(now, old)) {
-    if (now.metrics.timing == null) return '今回の時間差を測れなかったため、差を表示しません。'
-    if (old.metrics.timing == null) return '比較対象の時間差を測れなかったため、差を表示しません。'
-    if (!comparableMetric(now, old, key))
-      return '時間差の確認方法が異なるため、この項目の差を表示しません。両方の動画を再解析してください。'
+  if (isReleaseMetric(key) && sameReference(now, old)) {
+    const current = releaseReview(now.detail)
+    const previous = releaseReview(old.detail)
+    if (current === 'ambiguous' || previous === 'ambiguous')
+      return (
+        (current === 'ambiguous' ? '今回' : '比較対象') +
+        'のリリース時点を特定できなかったため、この項目の差は表示しません。'
+      )
+    if (current !== previous)
+      return 'リリースの確認方法が異なるため、この項目の差は表示しません。両方の動画を再解析してください。'
+    if (key === 'timing') {
+      if (now.metrics.timing == null) return '今回の時間差を測れなかったため、差を表示しません。'
+      if (old.metrics.timing == null) return '比較対象の時間差を測れなかったため、差を表示しません。'
+      if (!comparableMetric(now, old, key))
+        return '時間差の確認方法が異なるため、この項目の差を表示しません。両方の動画を再解析してください。'
+    }
   }
   const result = manualDelta(now, old, key)
   if (!result) return ''
@@ -43,7 +54,8 @@ export function difference(now: Analysis, old?: Analysis, selected?: string) {
 }
 // Prompts invite replay or repeated observations, not biomechanical grading.
 // Coaching context: https://about.fiba.basketball/en/wabc-coaching-development-project
-export function guidance({ mode, hand, direction, metrics: m, confidence }: Reading, video: boolean) {
+export function guidance(reading: Reading, video: boolean) {
+  const { mode, hand, direction, metrics: m, confidence, detail } = reading
   const side = labelOf(hand)
   if (confidence !== undefined && confidence < 0.8) {
     return {
@@ -55,6 +67,14 @@ export function guidance({ mode, hand, direction, metrics: m, confidence }: Read
     }
   }
   if (shoot(mode)) {
+    if (video && direction === 'side' && releaseReview(detail) === 'ambiguous')
+      return {
+        key: 'elbow',
+        cue: side + '腕の映り方',
+        advice:
+          '沈み込みは確認できましたが、その後に肘が再び伸びて見えるため、リリースの時点を特定できませんでした。',
+        next: '利き手側の真横にスマホを固定し、構えから打ち終わりまで肩・肘・手首が隠れないように撮ってみよう。',
+      }
     if (m.timing != null) {
       const lead =
         m.timing === 0 ? 'ほぼ同時' : Math.abs(m.timing) + ' ms ' + (m.timing > 0 ? '膝が先' : '腕が先')

@@ -115,8 +115,23 @@ export function invertedArtifact(
   )
 }
 
-// Horizontal reflection changes both x and the anatomical side label. Use
-// only the shoulder/hip pair, avoiding cross-arm swaps during ball handling.
+// Reflection changes the anatomical side label. Keep only relative height
+// for the release check, never wrist coordinates for the final skeleton.
+export function reflectedWristHeight(
+  mirrored: Point[] | undefined,
+  hand: Hand,
+  width: number,
+  height: number,
+) {
+  if (mirrored?.length !== 33) return
+  const s = side(hand)
+  const [shoulder, hip, wrist] = [12 - s, 24 - s, 16 - s].map((i) => mirrored[i])
+  if (![shoulder, hip, wrist].every(visible)) return
+  const trunk = Math.hypot((shoulder.x - hip.x) * width, (shoulder.y - hip.y) * height)
+  if (trunk > height * 0.05) return ((shoulder.y - wrist.y) * height) / trunk
+}
+
+// Use only the shoulder/hip pair, avoiding cross-arm swaps during ball handling.
 // Never reconstruct an occluded joint from the second pass.
 export function verifyTorso(
   pose: Point[],

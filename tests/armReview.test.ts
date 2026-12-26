@@ -9,10 +9,14 @@ import { db, guest, type Analysis } from '../src/database'
 import { makeBackup, parseBackup, restore, wipe } from '../src/database/transfer'
 import { manualDelta, difference, guidance } from '../src/features/pose/guidance'
 import type { PoseDetail } from '../src/features/pose/math'
+import Results from '../src/features/pose/Results'
 
 const legacy = { version: 2, torsoVerified: true } as const
 const checked = { version: 3, torsoVerified: true, armVerified: true } as const
 const fallback = { ...checked, armVerified: false }
+const timed = { ...checked, timingChecked: true } as const
+const reviewed = { ...timed, releaseReview: 'checked' } as const
+const ambiguous = { ...timed, releaseReview: 'ambiguous' } as const
 
 function shot(at: number, sideShot: PoseDetail['sideShot']): Analysis {
   return {
@@ -40,6 +44,83 @@ function shot(at: number, sideShot: PoseDetail['sideShot']): Analysis {
 }
 
 describe('横からのシュートでの腕の照合', () => {
+  it.each(['shot', 'free'] as const)('%s　リリースの確認方法が違っても沈み込みとセットの角度差を残す', (mode) => {
+    for (const [a, b] of [[reviewed, timed], [timed, reviewed], [timed, timed], [reviewed, reviewed]]) {
+      const now = shot(2, a)
+      const prior = shot(1, b)
+      now.mode = prior.mode = mode
+      Object.assign(now.metrics, {
+        setupKnee: 110, extension: 65, timing: 0, hold: 0.2, spread: 4, attempts: 2,
+      })
+      Object.assign(prior.metrics, {
+        setupKnee: 104, extension: 45, timing: 83, hold: 0.1, spread: 2, attempts: 3,
+      })
+      const sent = inputSchema.parse(packageStats(now, prior))
+      const same = a === b
+      expect(sent.metrics).toMatchObject({ extension: 65, timing: 0, hold: 0.2, spread: 4 })
+      expect(sent.differences).toEqual({
+        elbow: 30, trunk: 0, setupKnee: 6,
+        ...(same && { extension: 20, timing: -83, hold: 0.1, spread: 2 }),
+      })
+      expect(manualDelta(now, prior, 'elbow')?.delta).toBe(30)
+      for (const key of ['extension', 'timing', 'hold', 'spread', 'attempts']) {
+        expect(!!manualDelta(now, prior, key)).toBe(same)
+        expect(difference(now, prior, key).includes('リリースの確認方法が異なる')).toBe(!same)
+      }
+      const html = renderToStaticMarkup(createElement(Coach, { analysis: now, previous: prior }))
+      expect(html.includes('リリースの確認方法が異なる')).toBe(!same)
+      expect(html).not.toContain('時間差の確認方法が異なる')
+    }
+  })
+
+  it('リリース未特定の記録では沈み込みとリリースを区別し、前回との差は測れた項目だけにする', () => {
+    const a = shot(2, ambiguous)
+    const b = shot(1, reviewed)
+    Object.assign(b.metrics, { extension: 60, timing: 83, hold: 0.2, spread: 3 })
+    expect(guidance(a, true).advice).toContain('沈み込みは確認')
+    expect(guidance(a, true).advice).toContain('リリースの時点を特定できません')
+    const html = renderToStaticMarkup(createElement(Coach, { analysis: a, previous: b }))
+    expect(html).toContain('リリースとフォロースルー')
+    expect(html).not.toContain('ピーク時間差は表示しません')
+    expect(html).not.toContain('リリースの確認方法が異なる')
+    expect(html).toContain('右肘 120°')
+    expect(packageStats(a, b).differences).toEqual({ elbow: 30, trunk: 0 })
+    expect(packageStats(a, b)).not.toHaveProperty('dipUnresolved')
+    const next = shot(3, reviewed)
+    Object.assign(next.metrics, { extension: 70, timing: 0, hold: 0.4, spread: 5 })
+    expect(difference(next, a, 'timing')).toContain('比較対象のリリース時点')
+    const after = renderToStaticMarkup(createElement(Coach, { analysis: next, previous: a }))
+    expect(after).toContain('前回のリリース時点を特定できなかった')
+    expect(packageStats(next, a).differences).toEqual({ elbow: 30, trunk: 0 })
+    expect(packageStats(next, a).metrics.timing).toBe(0)
+    // Never reintroduce a stale value from an inconsistent imported record.
+    Object.assign(a.metrics, { extension: 45, timing: 100, hold: 0.6, spread: 4, attempts: 2 })
+    expect(packageStats(a, b).metrics).toEqual({ elbow: 120, trunk: 4 })
+    expect(packageStats(next, a).differences).toEqual({ elbow: 30, trunk: 0 })
+    expect(manualDelta(next, a, 'extension')).toBeUndefined()
+  })
+
+  it('履歴の伸展量のばらつきには同じ確認方法で計測できた記録だけを使う', () => {
+    const now = shot(4, reviewed)
+    const old = shot(3, timed)
+    const missing = shot(2, ambiguous)
+    const prior = shot(1, reviewed)
+    now.metrics.extension = 60
+    old.metrics.extension = 20
+    prior.metrics.extension = 50
+    const render = (analysis: Analysis, history: Analysis[]) =>
+      renderToStaticMarkup(
+        createElement(Results, {
+          analysis, history, compare: history[0].id, flipped: false, onReset: () => {},
+        }),
+      )
+    expect(render(now, [old, missing, prior])).toContain('直近 2 本で、肘の伸展量のばらつきは 5°')
+    expect(render(now, [old, missing])).not.toContain('本で、肘の伸展量のばらつき')
+    expect(render(missing, [prior, old])).not.toContain('本で、肘の伸展量のばらつき')
+    expect(render(now, [missing])).toContain('リリース未特定')
+    expect(render(now, [old])).toContain('確認方法が異なります')
+  })
+
   it('時間差の確認方法が異なる履歴でも、同じ基準の角度は比較できる', () => {
     const now = shot(2, { ...checked, timingChecked: true })
     const prior = shot(1, checked)
@@ -87,12 +168,17 @@ describe('横からのシュートでの腕の照合', () => {
       shot(2, checked),
       shot(3, fallback),
       shot(4, { ...checked, timingChecked: true }),
+      { ...shot(5, reviewed), metrics: { elbow: 100, extension: 50 } },
+      { ...shot(6, ambiguous), metrics: { elbow: 90 } },
     ]
     await db.formAnalyses.bulkAdd(shots)
     const backup = await makeBackup()
     await restore(parseBackup(backup))
     expect(await db.formAnalyses.orderBy('at').toArray()).toEqual(shots)
     const invalid = JSON.parse(backup)
+    invalid.data.formAnalyses[4].detail.sideShot.releaseReview = 'unknown'
+    expect(() => parseBackup(JSON.stringify(invalid))).toThrow()
+    invalid.data.formAnalyses[4].detail.sideShot.releaseReview = 'checked'
     delete invalid.data.formAnalyses[1].detail.sideShot.armVerified
     expect(() => parseBackup(JSON.stringify(invalid))).toThrow()
   })

@@ -14,7 +14,14 @@ import {
 import { award, fmtDate, type Analysis } from '../../database'
 import { Coach } from '../../components/Coach'
 import { difference, guidance, manualDelta } from './guidance'
-import { isUnresolvedSideShot, previousAnalysis, sameReference } from './comparison'
+import {
+  comparableMetric,
+  isReleaseMetric,
+  isUnresolvedSideShot,
+  previousAnalysis,
+  releaseReview,
+  sameReference,
+} from './comparison'
 import { draw } from './overlay'
 import {
   clamp,
@@ -251,11 +258,17 @@ export default function Results({ analysis: a, history, compare, media, flipped,
   const unresolved = isUnresolvedSideShot(a)
   const missingDip = comparing && (unresolved || isUnresolvedSideShot(previous))
   const progress = video && d.end > d.start ? clamp((player.t - d.start) / (d.end - d.start), 0, 1) : 0
-  const metrics = Object.entries(a.metrics)
+  const ambiguous = releaseReview(d) === 'ambiguous'
+  const metrics = Object.entries(a.metrics).filter(([key]) => !ambiguous || !isReleaseMetric(key))
   const baseline = previous?.metrics
+  const previousAmbiguous = releaseReview(previous?.detail) === 'ambiguous'
   const current = selected === prompt.key ? prompt.cue : metricInfo(selected, a.hand).label
-  const points = candidates.filter((x) => sameReference(a, x)).slice(0, 4)
-  const reproducibility = [a, ...points].map((item) => item.metrics.extension).filter(Number.isFinite)
+  const reproducibility = Number.isFinite(a.metrics.extension)
+    ? [a, ...candidates]
+        .filter((x) => Number.isFinite(x.metrics.extension) && comparableMetric(a, x, 'extension'))
+        .slice(0, 5)
+        .map((x) => x.metrics.extension)
+    : []
   useEffect(() => {
     if (comparing) void award('compare')
   }, [comparing])
@@ -510,7 +523,7 @@ export default function Results({ analysis: a, history, compare, media, flipped,
             )}
             {metrics.map(([k, n]) => {
               const info = metricInfo(k, a.hand)
-              const before = baseline?.[k]
+              const before = previousAmbiguous && isReleaseMetric(k) ? undefined : baseline?.[k]
               const comparison = comparing ? manualDelta(a, previous, k) : undefined
               const policy = comparison?.policy
               const stable = comparison != null && info.unit !== '°' && before != null && n === before
@@ -534,7 +547,10 @@ export default function Results({ analysis: a, history, compare, media, flipped,
                   {comparing && (
                     <span className="ps-delta">
                       {before != null ? formatValue(k, before, a.hand) : '未計測'}
-                      {comparable && k === 'timing' && before != null && !comparison && (
+                      {comparable && isReleaseMetric(k) && previousAmbiguous && (
+                        <small><br />リリース未特定</small>
+                      )}
+                      {comparable && isReleaseMetric(k) && before != null && !comparison && (
                         <small><br />確認方法が異なります</small>
                       )}
                       {(policy === 'hold' || policy === 'review') && (

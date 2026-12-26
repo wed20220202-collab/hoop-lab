@@ -8,9 +8,11 @@ import { db, fmtDate, storageError, type Analysis } from '../database'
 import { metricInfo, modes, round } from '../features/pose/math'
 import {
   comparableMetric,
+  isReleaseMetric,
   isUnresolvedSideShot,
   localChanges,
   referencePoint,
+  releaseReview,
   sameReference,
 } from '../features/pose/comparison'
 import { angleLimit, unreliable } from '../features/pose/uncertainty'
@@ -20,8 +22,10 @@ export function packageStats(a: Analysis, prev?: Analysis) {
   const metrics: Record<string, number> = {},
     differences: Record<string, number> = {}
   const dipUnresolved = isUnresolvedSideShot(a)
+  const ambiguous = releaseReview(a.detail) === 'ambiguous'
   for (const key of allowedMetrics) {
     if (dipUnresolved && !['elbow', 'knee', 'trunk'].includes(key)) continue
+    if (ambiguous && isReleaseMetric(key)) continue
     if (!Number.isFinite(a.metrics[key])) continue
     metrics[key] = a.metrics[key]
     if (prev && prev.at < a.at && comparableMetric(a, prev, key) && Number.isFinite(prev.metrics[key]))
@@ -93,6 +97,10 @@ function CalculatedResults({
   const timing = facts.rows.find((r) => r.key === 'timing')
   const point = referencePoint(analysis)
   const sideShot = analysis.detail?.sideShot
+  const review = releaseReview(analysis.detail)
+  const prior = previous && sameReference(analysis, previous) ? previous : undefined
+  const priorReview = releaseReview(prior?.detail)
+  const releaseLabels = '肘の伸展量とそのばらつき、腕の維持時間、腕と膝の時間差、動作候補の回数'
   return (
     <section className="card stack coach-facts">
       <div className="row justify-between">
@@ -134,16 +142,30 @@ function CalculatedResults({
             : '肩・肘・手首の位置を再確認できなかったため、元の推定値を表示しています。映像と骨格を見比べてください。'}
         </p>
       )}
-      {sideShot && analysis.metrics.extension != null && !timing && (
+      {review === 'ambiguous' ? (
+        <p className="ps-warning">
+          手首がさらに上がり、肘が再び伸びて見えるため、リリースとフォロースルーの時点を特定できませんでした。
+          沈み込みの角度は残し、{releaseLabels}は表示しません。
+        </p>
+      ) : priorReview === 'ambiguous' ? (
+        <p className="muted">
+          前回のリリース時点を特定できなかったため、{releaseLabels}の前回差は表示しません。
+        </p>
+      ) : prior && review !== priorReview ? (
+        <p className="muted">
+          リリースの確認方法が異なるため、{releaseLabels}の前回差は表示しません。比較するには両方の動画を再解析してください。
+        </p>
+      ) : null}
+      {sideShot && review !== 'ambiguous' && analysis.metrics.extension != null && !timing && (
         <p className="ps-warning">
           腕の位置が不確かなコマがあるため、腕と膝の伸展速度のピーク時間差は表示しません。利き腕が見える側から真横で撮り直してください。
         </p>
       )}
       {timing &&
-        previous &&
-        previous.metrics.timing != null &&
-        sameReference(analysis, previous) &&
-        !comparableMetric(analysis, previous, 'timing') && (
+        prior &&
+        review === priorReview &&
+        prior.metrics.timing != null &&
+        !comparableMetric(analysis, prior, 'timing') && (
           <p className="muted">
             時間差の確認方法が異なるため、この項目の前回差は表示しません。比較するには両方の動画を再解析してください。
           </p>

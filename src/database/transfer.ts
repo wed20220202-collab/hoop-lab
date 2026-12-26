@@ -46,6 +46,7 @@ const detail = z.object({
         torsoVerified: bool,
         armVerified: bool,
         timingChecked: z.literal(true).optional(),
+        releaseReview: z.enum(['checked', 'ambiguous']).optional(),
       }),
     ])
     .optional(),

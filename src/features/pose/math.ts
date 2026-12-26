@@ -26,7 +26,13 @@ export type PoseDetail = {
   // Absent on older results and on modes that do not use the side-shot estimator.
   sideShot?:
     | { version: 2; torsoVerified: boolean }
-    | { version: 3; torsoVerified: boolean; armVerified: boolean; timingChecked?: true }
+    | {
+        version: 3
+        torsoVerified: boolean
+        armVerified: boolean
+        timingChecked?: true
+        releaseReview?: 'checked' | 'ambiguous'
+      }
 }
 export type Metrics = Record<string, number>
 export const shoot = (mode: Mode) => mode === 'shot' || mode === 'free'
@@ -280,6 +286,68 @@ type ShotPoint = Sample & { knee: number; elbow: number; hip: XY; shoulder: XY; 
 function shotPoint(f: Sample): f is ShotPoint {
   return !!(f.knee != null && f.elbow != null && f.hip && f.shoulder && f.wrist && f.scale)
 }
+
+// A temporarily misplaced elbow can stop the release search while the hand is
+// still rising. Look for sustained contrary evidence without joining two shots
+// or moving the endpoint to a later, equally uncertain frame.
+export function conflictingExtension(
+  fromRelease: Sample[],
+  scale: number,
+  reflectedReach: ReadonlyMap<number, number>,
+) {
+  const [first, ...rest] = fromRelease
+  if (!first || !shotPoint(first)) return false
+  const reach = (q: ShotPoint) => (q.shoulder.y - q.wrist.y) / scale
+  const initial = reach(first)
+  const mirror = reflectedReach.get(first.t)
+  let raised = true
+  let risingInMirror = mirror != null && mirror > 0
+  let last = first.t
+  let support = false
+  for (const q of rest) {
+    // Use the same time, knee and reach margins as the release search.
+    if (q.t - last > 0.32 || q.t - first.t > 0.65 || !shotPoint(q) || q.knee < first.knee - 9) break
+    const height = reach(q)
+    raised &&= height > 0 && height >= initial - 0.08
+    const other = reflectedReach.get(q.t)
+    // If the primary view suggests a hand reset, require uninterrupted
+    // corroboration in the reflection. Never use it to fill a missing joint.
+    risingInMirror &&= other != null && mirror != null && other >= mirror + 0.03
+    if (!raised && !risingInMirror) break
+    const higher = height >= initial + 0.03 && q.elbow > first.elbow + 1.5
+    if (support && higher && q.elbow > first.elbow + 6) return true
+    support = higher
+    last = q.t
+  }
+  return false
+}
+
+export const releaseMetrics = ['extension', 'timing', 'hold', 'spread', 'attempts']
+
+// Run once on the final arm trajectory. The dip and its angles remain usable
+// even if the endpoint for extension and peak timing cannot be established.
+export function reviewRelease(
+  { detail, metrics }: { detail: PoseDetail; metrics: Metrics },
+  opt: Options,
+  reflectedReach: ReadonlyMap<number, number>,
+) {
+  const review = detail.sideShot
+  if (review?.version !== 3 || !shoot(opt.mode) || opt.direction !== 'side') return
+  const release = detail.phases.find((p) => p.label === 'リリース推定')
+  if (!release) return
+  const seq = detail.frames.map((f) => sample(f, detail.width, detail.height, opt))
+  const start = seq.findIndex((q) => q.t === release.t)
+  if (start < 0) return
+  const scale = mean(seq.map((q) => q.scale).filter(Boolean))
+  if (!conflictingExtension(seq.slice(start), scale, reflectedReach)) {
+    review.releaseReview = 'checked'
+    return
+  }
+  review.releaseReview = 'ambiguous'
+  detail.phases = detail.phases.filter((p) => p !== release && p.label !== 'フォロースルー')
+  for (const key of releaseMetrics) delete metrics[key]
+}
+
 function peakSpeed(seq: ShotPoint[], key: 'knee' | 'elbow') {
   // Times centred between samples, in seconds.
   const slopes = seq

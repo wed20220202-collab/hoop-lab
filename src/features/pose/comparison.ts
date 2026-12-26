@@ -1,5 +1,5 @@
 import type { Analysis } from '../../database'
-import { metricDelta, metricInfo, shoot, stanceFrame, wristPeak } from './math'
+import { metricDelta, metricInfo, releaseMetrics, shoot, stanceFrame, wristPeak } from './math'
 
 export function referencePoint(a: Analysis) {
   if (a.detail?.kind !== 'video') return a.detail?.kind === 'image' ? '静止画' : '記録'
@@ -33,10 +33,20 @@ export function sameReference(a: Analysis, b: Analysis) {
   )
 }
 
-// The peak timing reliability check does not change the reference angle.
-// Preserve the other comparisons when only the timing policy differs.
+export function releaseReview(detail: Analysis['detail']) {
+  return detail?.sideShot?.version === 3 ? detail.sideShot.releaseReview : undefined
+}
+
+export const isReleaseMetric = (key: string) => releaseMetrics.includes(key)
+
+// Release and peak checks do not change the dip or setup angles. Older
+// recordings without a release check can still be compared with each other.
 export function comparableMetric(a: Analysis, b: Analysis, key: string) {
   if (!sameReference(a, b)) return false
+  if (isReleaseMetric(key)) {
+    const review = releaseReview(a.detail)
+    if (review === 'ambiguous' || review !== releaseReview(b.detail)) return false
+  }
   if (key !== 'timing') return true
   const checked = ({ detail }: Analysis) =>
     detail?.sideShot?.version === 3 && detail.sideShot.timingChecked === true

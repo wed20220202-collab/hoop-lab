@@ -4,12 +4,13 @@ import {
   checkTrack,
   errorText,
   measureFrames,
+  reviewRelease,
   shoot,
   type Options,
   type Point,
   type PoseFrame,
 } from './math'
-import { invertedArtifact, sampleTimes, verifyTorso } from './sampling'
+import { invertedArtifact, reflectedWristHeight, sampleTimes, verifyTorso } from './sampling'
 import {
   armViews,
   recoveryWindows,
@@ -329,6 +330,7 @@ export async function scan(
   const detector = createDetector(video && !sideShot, width, height, signal)
   const frames: PoseFrame[] = []
   const verified = new Set<number>()
+  const reflectedReach = new Map<number, number>()
   const times = video ? sampleTimes(start, end, sideShot) : [start]
   let total = 0,
     hidden = false
@@ -354,6 +356,8 @@ export async function scan(
         if (sideShot) {
           const alternate = await detector.detect(input, time, true)
           if (alternate.length > 1) throw new Error(errorText.multiple)
+          const reach = reflectedWristHeight(alternate[0], opt.hand, width, height)
+          if (reach != null) reflectedReach.set(t, reach)
           const torso = verifyTorso(frame.p, alternate[0], opt.hand, width, height)
           if (torso) {
             frame.p = torso
@@ -398,6 +402,7 @@ export async function scan(
       }
       if (result.metrics.timing != null && !reliableTiming(result.detail, frames, opt.hand))
         delete result.metrics.timing
+      reviewRelease(result, opt, reflectedReach)
       onProgress(1)
     }
     return result

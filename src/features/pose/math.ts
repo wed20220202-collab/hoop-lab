@@ -527,6 +527,67 @@ function unsupportedLift(
   return peak.hip.y <= limit && prev.hip.y > limit && next.hip.y >= bottom.y
 }
 
+// A smoothed knee can suggest a new lift while the unsmoothed leg is
+// still extending. Never join attempts or choose a different endpoint.
+// Only withhold the estimate when two later samples show more extension
+// both before and after smoothing, with no corroborated hand or knee reset.
+function disputedKneeStop(
+  measured: Sample[],
+  raw: Sample[],
+  scale: number,
+  reflectedReach: ReadonlyMap<number, number>,
+  mirrorKnees: KneeChecks,
+  landing?: number,
+) {
+  const first = measured[0],
+    base = raw[0]
+  if (!first || !base || first.t !== base.t || !shotPoint(first) || !shotPoint(base)) return false
+  const lift = (q: ShotPoint) => reach(q) / scale
+  const start = lift(first),
+    prior = lift(base)
+  if (start <= 0 || prior <= 0) return false
+  const other = reflectedReach.get(first.t),
+    knee = mirrorKnees.get(first.t)
+  let stopped = false,
+    supported = false
+  for (let i = 1; i < measured.length; i++) {
+    const q = measured[i],
+      a = raw[i]
+    if (
+      !a ||
+      q.t !== a.t ||
+      !shotPoint(q) ||
+      !shotPoint(a) ||
+      q.t <= measured[i - 1].t ||
+      q.t - measured[i - 1].t > maxShotStep ||
+      q.t - first.t > 0.65 ||
+      (landing != null && q.t > landing)
+    )
+      break
+    const k = mirrorKnees.get(q.t)
+    if (a.knee < base.knee - 9 || (knee != null && k != null && k < knee - 9)) break
+    const height = lift(q),
+      original = lift(a)
+    if (height <= 0 || height < start - 0.08) break
+    const mirror = reflectedReach.get(q.t)
+    if (
+      (original <= 0 || original < prior - 0.08) &&
+      (other == null || other <= 0 || mirror == null || mirror < other + 0.03)
+    )
+      break
+    stopped ||= q.knee < first.knee - 9
+    const higher =
+      height >= start + 0.03 &&
+      original >= prior + 0.03 &&
+      q.elbow > first.elbow + 1.5 &&
+      a.elbow > base.elbow + 1.5
+    if (stopped && supported && higher && q.elbow > first.elbow + 6 && a.elbow > base.elbow + 6)
+      return true
+    supported = higher
+  }
+  return false
+}
+
 // A conflicting later extension affects the endpoint only. An unsupported
 // first lift also invalidates the phase used for comparing the two dips.
 export function reviewRelease(
@@ -534,6 +595,7 @@ export function reviewRelease(
   opt: Options,
   reflectedReach: ReadonlyMap<number, number>,
   original?: PoseFrame[],
+  mirrorKnees?: KneeChecks,
 ) {
   const { detail, metrics } = result
   const review = detail.sideShot
@@ -552,7 +614,25 @@ export function reviewRelease(
     Object.assign(result, withoutShotPhases(detail, metrics))
     return
   }
-  if (!conflictingExtension(seq.slice(start), scale, reflectedReach)) {
+  const tail = seq.slice(start)
+  if (
+    !conflictingExtension(tail, scale, reflectedReach) &&
+    !(
+      detail.kind === 'video' &&
+      original &&
+      mirrorKnees &&
+      disputedKneeStop(
+        tail,
+        original
+          .slice(start, start + tail.length)
+          .map((f) => sample(f, detail.width, detail.height, opt)),
+        scale,
+        reflectedReach,
+        mirrorKnees,
+        detail.phases.find((p) => p.label === '着地推定')?.t,
+      )
+    )
+  ) {
     review.releaseReview = 'checked'
     return
   }

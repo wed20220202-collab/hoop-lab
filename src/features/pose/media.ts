@@ -473,7 +473,7 @@ export async function scan(
       }
       if (result.metrics.timing != null && !reliableTiming(result.detail, timingFrames, opt.hand, interrupted))
         delete result.metrics.timing
-      reviewRelease(result, opt, reflectedReach, timingFrames)
+      reviewRelease(result, opt, reflectedReach, timingFrames, mirrorKnees)
       onProgress(1)
     }
     return result

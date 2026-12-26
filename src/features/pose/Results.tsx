@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   ChevronRight,
@@ -20,6 +20,7 @@ import {
   isUnresolvedSideShot,
   previousAnalysis,
   releaseReview,
+  reviewShot,
   sameReference,
 } from './comparison'
 import { draw } from './overlay'
@@ -223,7 +224,8 @@ function Note({ a }: { a: Analysis }) {
   )
 }
 
-export default function Results({ analysis: a, history, compare, media, flipped, onReset }: Props) {
+export default function Results({ analysis, history, compare, media, flipped, onReset }: Props) {
+  const a = useMemo(() => reviewShot(analysis), [analysis])
   const d = a.detail
   const matching = history.filter(
     (item) =>
@@ -236,12 +238,13 @@ export default function Results({ analysis: a, history, compare, media, flipped,
   const prior = previousAnalysis(a, candidates)
   const [otherId, setOtherId] = useState(compare)
   const requested = available.find((item) => item.id === otherId)
-  const previous =
+  const record =
     requested ??
     prior ??
     candidates.find((item) => item.detail?.kind === d?.kind) ??
     candidates[0] ??
     available[0]
+  const previous = useMemo(() => record && reviewShot(record), [record])
   const [view, setView] = useState<View>(requested ? 'compare' : 'skeleton')
   const [mirror, setMirror] = useState(flipped)
   const [zoom, setZoom] = useState(false)

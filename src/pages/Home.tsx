@@ -35,7 +35,7 @@ import { Count, HistoryChart, Level, useStats } from '../components/Stats'
 import { drills } from '../features/training/data'
 import { goals } from '../components/Registration'
 import { modes, metricInfo } from '../features/pose/math'
-import { previousAnalysis } from '../features/pose/comparison'
+import { previousAnalysis, reviewShot } from '../features/pose/comparison'
 import { guidance } from '../features/pose/guidance'
 const tips = [
   'ゴールに近い側の足で踏み切るなど、レイアップには複数のステップがあります。左右の違いを観察してみよう。',
@@ -61,7 +61,7 @@ export function matchesHomeFeedback(saved: Pick<CachedFeedback, 'id' | 'key'>, a
 
 export default function Home({ profile }: { profile: Profile }) {
   const d = useStats(),
-    latest = d?.analyses[0]
+    latest = d?.analyses[0] && reviewShot(d.analyses[0])
   const saved = useLiveQuery(() => (latest ? db.aiFeedback.get(latest.id) : undefined), [latest?.id])
   if (!d) return null
   const ai = saved && matchesHomeFeedback(saved, d.analyses) ? saved : null

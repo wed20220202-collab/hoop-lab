@@ -125,24 +125,40 @@ export function checkTrack(a: PoseFrame, b: PoseFrame) {
   if (good.length < 2 || !(b.t > a.t) || b.t - a.t > 0.65) return false
   return mean(good.map((i) => Math.hypot(a.p[i].x - b.p[i].x, a.p[i].y - b.p[i].y))) < 0.27
 }
+// Maximum interval within one continuous shot, in seconds. Allow binary
+// rounding at the boundary (sample times are stored to four decimals).
+const maxShotStep = 0.32 + 1e-9
+
 export function smooth(frames: PoseFrame[], sideShot = false): PoseFrame[] {
-  // Symmetric filter to avoid shifting the estimated timing. No filling occluded joints.
-  return frames.map(({ t, p }, i) => ({
-    t,
-    p: p.map((q, j) => {
-      const a = frames[i - 1]?.p[j],
-        b = frames[i + 1]?.p[j]
-      if (!visible(q) || !visible(a) || !visible(b) || frames[i + 1].t - frames[i - 1].t > 0.45) return q
-      const filter = (k: 'x' | 'y') => {
-        const mid = (a[k] + b[k]) / 2
-        const clean = Math.abs(q[k] - mid) > Math.abs(a[k] - b[k]) + 0.03 ? mid : q[k]
-        // Reduce rounding off of a short knee/hip minimum in a side-on shot.
-        const weight = sideShot && j >= 23 && j <= 28 ? 0.16 : 0.34
-        return round(mid * weight + clean * (1 - weight), 5)
-      }
-      return { ...q, x: filter('x'), y: filter('y') }
-    }),
-  }))
+  return frames.map(({ t, p }, i) => {
+    const prev = frames[i - 1],
+      next = frames[i + 1]
+    if (!prev || !next || next.t - prev.t > 0.45) return { t, p: p.slice() }
+    const left = t - prev.t,
+      right = next.t - t
+    // Across a missed sample within a shot, the neighbours are not symmetric.
+    // Keep the light smoothing but don't snap a real turn to their midpoint.
+    const uneven =
+      sideShot &&
+      Math.max(left, right) <= maxShotStep &&
+      Math.max(left, right) > 1.5 * Math.min(left, right)
+    return {
+      t,
+      p: p.map((q, j) => {
+        const a = prev.p[j],
+          b = next.p[j]
+        if (!visible(q) || !visible(a) || !visible(b)) return q
+        const filter = (k: 'x' | 'y') => {
+          const mid = (a[k] + b[k]) / 2
+          const clean = !uneven && Math.abs(q[k] - mid) > Math.abs(a[k] - b[k]) + 0.03 ? mid : q[k]
+          // Reduce rounding off of a short knee/hip minimum in a side-on shot.
+          const weight = sideShot && j >= 23 && j <= 28 ? 0.16 : 0.34
+          return round(mid * weight + clean * (1 - weight), 5)
+        }
+        return { ...q, x: filter('x'), y: filter('y') }
+      }),
+    }
+  })
 }
 export function nearest(frames: PoseFrame[], t: number): PoseFrame {
   return frames.reduce((a, b) => (Math.abs(t - a.t) <= Math.abs(t - b.t) ? a : b))
@@ -308,7 +324,8 @@ export function conflictingExtension(
   let support = false
   for (const q of rest) {
     // Use the same time, knee and reach margins as the release search.
-    if (q.t - last > 0.32 || q.t - first.t > 0.65 || !shotPoint(q) || q.knee < first.knee - 9) break
+    if (q.t - last > maxShotStep || q.t - first.t > 0.65 || !shotPoint(q) || q.knee < first.knee - 9)
+      break
     const height = reach(q)
     raised &&= height > 0 && height >= initial - 0.08
     const other = reflectedReach.get(q.t)
@@ -325,6 +342,30 @@ export function conflictingExtension(
 }
 
 export const releaseMetrics = ['extension', 'timing', 'hold', 'spread', 'attempts']
+
+// A rise established after tracking restarts cannot establish the lowest
+// point during the gap. A user-selected first frame has no preceding gap.
+export function interruptedDip(d: PoseDetail) {
+  if (d.kind !== 'video' || !d.phases.some((p) => p.label === '沈み込み' && p.t === d.focus))
+    return false
+  // Some older summaries have phases but no saved frame sequence.
+  if (!d.frames?.length) return false
+  const i = d.frames.findIndex((f) => f.t === d.focus)
+  return i > 0 && d.focus - d.frames[i - 1].t > maxShotStep
+}
+
+// Keep the measured frame and clip-wide readings. Use the same projection
+// for older records without rewriting the saved skeleton or the backup.
+export function withoutShotPhases(d: PoseDetail, metrics: Metrics) {
+  const kept = { ...metrics }
+  for (const key of ['setupKnee', 'setupElbow', ...releaseMetrics]) delete kept[key]
+  const detail: PoseDetail = { ...d, phases: [] }
+  if (d.sideShot?.version === 3) {
+    detail.sideShot = { ...d.sideShot }
+    delete detail.sideShot.releaseReview
+  }
+  return { detail, metrics: kept }
+}
 
 // Run once on the final arm trajectory. The dip and its angles remain usable
 // even if the endpoint for extension and peak timing cannot be established.
@@ -447,13 +488,13 @@ function shotAttempts(samples: Sample[], scale: number, mirrorKnees?: KneeChecks
     let last = f
     for (let j = index + 1; j < samples.length; j++) {
       const q = samples[j]
-      if (q.t - last.t > 0.32 || q.t - f.t > 0.65) break
+      if (q.t - last.t > maxShotStep || q.t - f.t > 0.65) break
       if (!shotPoint(q)) {
         // A small opening with the wrist still climbing just before it
         // disappears cannot establish a peak. Never bridge the occlusion.
         return (
           !q.wrist &&
-          q.t - f.t <= 0.32 &&
+          q.t - f.t <= maxShotStep &&
           f.elbow - dip.elbow < 40 &&
           reach(last) >= reach(f) + 0.03 * scale
         )
@@ -476,7 +517,7 @@ function shotAttempts(samples: Sample[], scale: number, mirrorKnees?: KneeChecks
   }
   let motion: ShotPoint[] = []
   for (const [index, f] of samples.entries()) {
-    if (!shotPoint(f) || (motion.length && f.t - motion[motion.length - 1].t > 0.32)) motion = []
+    if (!shotPoint(f) || (motion.length && f.t - motion[motion.length - 1].t > maxShotStep)) motion = []
     if (!shotPoint(f)) continue
     motion.push(f)
     motion = motion.filter((q) => f.t - q.t < 1.65)
@@ -486,7 +527,8 @@ function shotAttempts(samples: Sample[], scale: number, mirrorKnees?: KneeChecks
     const prev = motion[motion.length - 2]
     // A clip ending mid-rise cannot establish that extension has levelled off.
     const next = samples[index + 1]
-    if (!next || !shotPoint(next) || next.t - f.t > 0.32 || unresolved(f, index, minimum)) continue
+    if (!next || !shotPoint(next) || next.t - f.t > maxShotStep || unresolved(f, index, minimum))
+      continue
     // Keep the original release and require a complete rise from either frame.
     if (motion.indexOf(minimum) > motion.length - 3) continue
     const candidate = dipAtBottom(motion, minimum, mirrorKnees)
@@ -539,7 +581,12 @@ export function shotMotion(samples: Sample[], scale: number, mirrorKnees?: KneeC
     const after = samples.filter((q) => q.t > f.t && q.t - f.t <= 1.5)
     let last = f.t
     for (const q of after) {
-      if (!shotPoint(q) || q.t - last > 0.32 || q.elbow < f.elbow - 12 || q.wrist.y >= q.shoulder.y)
+      if (
+        !shotPoint(q) ||
+        q.t - last > maxShotStep ||
+        q.elbow < f.elbow - 12 ||
+        q.wrist.y >= q.shoulder.y
+      )
         break
       if (last === f.t) phases.push({ label: 'フォロースルー', t: q.t })
       last = q.t
@@ -673,5 +720,9 @@ export function measureFrames(
       input.total,
     2,
   )
-  return { detail: { ...input, frames, phases, focus }, metrics: { ...m, ...extra }, confidence }
+  const detail = { ...input, frames, phases, focus }
+  const metrics = { ...m, ...extra }
+  if (shoot(opt.mode) && opt.direction === 'side' && interruptedDip(detail))
+    return { ...withoutShotPhases(detail, metrics), confidence }
+  return { detail, metrics, confidence }
 }

@@ -13,6 +13,7 @@ import {
   localChanges,
   referencePoint,
   releaseReview,
+  reviewShot,
   sameReference,
 } from '../features/pose/comparison'
 import { angleLimit, unreliable } from '../features/pose/uncertainty'
@@ -325,7 +326,8 @@ function ResponseCard({ data: d }: { data: Feedback }) {
     </div>
   )
 }
-export function Coach({ analysis: a, previous }: { analysis: Analysis; previous?: Analysis | null }) {
+export function Coach({ analysis, previous }: { analysis: Analysis; previous?: Analysis | null }) {
+  const a = reviewShot(analysis)
   const input = packageStats(a, previous ?? undefined)
   const checked = inputSchema.safeParse(input)
   const key = coachKey(input)

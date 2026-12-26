@@ -1,11 +1,32 @@
 import type { Analysis } from '../../database'
-import { metricDelta, metricInfo, releaseMetrics, shoot, stanceFrame, wristPeak } from './math'
+import {
+  interruptedDip,
+  withoutShotPhases,
+  metricDelta,
+  metricInfo,
+  releaseMetrics,
+  shoot,
+  stanceFrame,
+  wristPeak,
+} from './math'
+
+function interruptedShot(a: Analysis) {
+  return shoot(a.mode) && a.direction === 'side' && !!a.detail && interruptedDip(a.detail)
+}
+
+export function reviewShot(a: Analysis): Analysis {
+  if (!a.detail || !interruptedShot(a)) return a
+  return { ...a, ...withoutShotPhases(a.detail, a.metrics) }
+}
 
 export function referencePoint(a: Analysis) {
+  if (interruptedShot(a)) return '動画の代表コマ'
   if (a.detail?.kind !== 'video') return a.detail?.kind === 'image' ? '静止画' : '記録'
-  return a.detail.phases.find(
-    (p) => ['沈み込み', wristPeak, stanceFrame].includes(p.label) && p.t === a.detail!.focus,
-  )?.label ?? '動画の代表コマ'
+  return (
+    a.detail.phases.find(
+      (p) => ['沈み込み', wristPeak, stanceFrame].includes(p.label) && p.t === a.detail!.focus,
+    )?.label ?? '動画の代表コマ'
+  )
 }
 
 // Two fallback frames can show different parts of a shot even when both
@@ -16,7 +37,8 @@ export function isUnresolvedSideShot(a: Analysis): boolean {
     shoot(a.mode) &&
     a.direction === 'side' &&
     detail?.kind === 'video' &&
-    !detail.phases.some((p) => p.label === '沈み込み' && p.t === detail.focus)
+    (interruptedDip(detail) ||
+      !detail.phases.some((p) => p.label === '沈み込み' && p.t === detail.focus))
   )
 }
 

@@ -444,6 +444,87 @@ function isGather(first: Attempt, next: Attempt, scale: number) {
   return reach(next.dip) > reach(f) + 0.18 * scale
 }
 
+// A hand crossing the shoulder during the gather can look like a short
+// extension. Only reconsider it after a stronger, complete second lift.
+// Neither view supplies coordinates for missing joints in the other.
+function crossesShoulder(
+  first: Attempt,
+  next: Attempt,
+  scale: number,
+  reflected: ReadonlyMap<number, number> | undefined,
+) {
+  const peak = first.end
+  const before = first.motion.at(-2)
+  const after = next.motion[0]
+  if (
+    !reflected || !before || !after || after === next.dip ||
+    next.index - next.motion.length !== first.index ||
+    next.dip.t - peak.t > 0.65 ||
+    first.motion.slice(0, -1).some((q) => reach(q) >= 0) ||
+    after.knee >= peak.knee - 9 || after.hip.y <= peak.hip.y ||
+    next.dip.knee >= first.dip.knee - 9 || next.dip.hip.y <= first.dip.hip.y ||
+    next.end.elbow < peak.elbow + 20 ||
+    next.end.elbow - next.dip.elbow < peak.elbow - first.dip.elbow + 20
+  ) return false
+
+  const crossing = (get: (p: ShotPoint) => number | undefined) => {
+    const a = get(before), b = get(peak), c = get(after)
+    return a != null && b != null && c != null && a < 0 && b > 0 && b <= 0.08 && c > b + 0.18
+  }
+  if (!crossing((q) => reach(q) / scale) || !crossing((q) => reflected.get(q.t))) return false
+
+  const floor = first.dip.ankle?.y
+  if (floor == null) return false
+  const track = [...first.motion.slice(first.motion.indexOf(first.dip)), ...next.motion]
+  const step = (next.end.t - first.dip.t) / (track.length - 1)
+  let isolatedStep = false
+  let highest = reach(peak)
+  let top = peak.wrist.y
+  for (const [i, q] of track.entries()) {
+    const prev = track[i - 1]
+    if (prev && q.t - prev.t > step * 1.5) return false
+    if (q.t <= next.dip.t) {
+      if (!q.ankle) return false
+      if (q.ankle.y < floor - 0.1 * scale) {
+        // A brief ankle excursion early in the gather can occur while the
+        // other foot stays planted. Do not infer contact across an occlusion.
+        const later = track[i + 1]
+        const planted = (['left', 'right'] as const).some((side) => {
+          const foot = q[side]
+          const start = first.dip[side]
+          return foot && start && foot.y >= start.y - 0.05 * scale
+        })
+        if (
+          isolatedStep ||
+          q.t >= before.t ||
+          !q.left ||
+          !q.right ||
+          !planted ||
+          !prev?.ankle ||
+          !later?.ankle ||
+          Math.min(prev.ankle.y, later.ankle.y) < floor - 0.1 * scale
+        ) return false
+        isolatedStep = true
+      }
+    }
+    if (q.t <= peak.t) continue
+    // Reject a hand reset even across multiple frames. As the legs drive
+    // upwards the shoulder can catch up to a still-rising hand.
+    const fall = reach(prev) - reach(q)
+    if (
+      reach(q) < 0.18 * scale ||
+      fall > 0.18 * scale ||
+      (fall > 0.08 * scale && q.wrist.y > prev.wrist.y + 0.03 * scale) ||
+      q.wrist.y > top + 0.18 * scale
+    ) return false
+    if (q.t <= next.dip.t && (q.elbow > peak.elbow + 1.5 || reach(q) < highest - 0.18 * scale))
+      return false
+    highest = Math.max(highest, reach(q))
+    top = Math.min(top, q.wrist.y)
+  }
+  return true
+}
+
 type KneeChecks = ReadonlyMap<number, number>
 
 // Two neighbouring samples can straddle the bottom of the same bend.
@@ -480,7 +561,12 @@ function liftedFrom(f: ShotPoint, dip: ShotPoint, scale: number) {
   )
 }
 
-function shotAttempts(samples: Sample[], scale: number, mirrorKnees?: KneeChecks) {
+function shotAttempts(
+  samples: Sample[],
+  scale: number,
+  mirrorKnees?: KneeChecks,
+  reflectedReach?: ReadonlyMap<number, number>,
+) {
   const attempts: Attempt[] = []
   // A short pause near the forehead can precede the main elbow extension.
   // Follow the wrist relative to the shoulder, even as a jumper descends.
@@ -546,7 +632,10 @@ function shotAttempts(samples: Sample[], scale: number, mirrorKnees?: KneeChecks
     if (!(arm.v > 0 && leg.v > 0)) continue
     const attempt = { motion, dip, end: f, index, timing: round((arm.t - leg.t) * 1000, 0) }
     const earlier = attempts.at(-1)
-    if (earlier && isGather(earlier, attempt, scale)) {
+    if (
+      earlier &&
+      (isGather(earlier, attempt, scale) || crossesShoulder(earlier, attempt, scale, reflectedReach))
+    ) {
       attempts.pop()
       // Retain the normal setup window, without changing the second dip.
       attempt.motion = [...earlier.motion, ...motion].filter((q) => f.t - q.t < 1.65)
@@ -557,10 +646,15 @@ function shotAttempts(samples: Sample[], scale: number, mirrorKnees?: KneeChecks
   return attempts
 }
 
-export function shotMotion(samples: Sample[], scale: number, mirrorKnees?: KneeChecks) {
+export function shotMotion(
+  samples: Sample[],
+  scale: number,
+  mirrorKnees?: KneeChecks,
+  reflectedReach?: ReadonlyMap<number, number>,
+) {
   const phases: Phase[] = [],
     extra: Metrics = {}
-  const attempts = shotAttempts(samples, scale, mirrorKnees)
+  const attempts = shotAttempts(samples, scale, mirrorKnees, reflectedReach)
   const swings = attempts.map(({ end, dip }) => round(end.elbow - dip.elbow))
   if (attempts.length) {
     const { motion, dip, end: f, timing } = attempts[0]
@@ -611,6 +705,7 @@ export function analyze(
   input: Omit<PoseDetail, 'focus' | 'phases'>,
   opt: Options,
   mirrorKnees?: KneeChecks,
+  reflectedReach?: ReadonlyMap<number, number>,
 ) {
   if (!input.frames.length) throw new Error(errorText.empty)
   if (input.frames.some((f, i) => i > 0 && !checkTrack(input.frames[i - 1], f)))
@@ -625,6 +720,7 @@ export function analyze(
     },
     opt,
     mirrorKnees,
+    reflectedReach,
   )
 }
 
@@ -634,6 +730,7 @@ export function measureFrames(
   input: Omit<PoseDetail, 'focus' | 'phases'>,
   opt: Options,
   mirrorKnees?: KneeChecks,
+  reflectedReach?: ReadonlyMap<number, number>,
 ) {
   const frames = input.frames
   const seq = frames.map((f) => sample(f, input.width, input.height, opt))
@@ -679,7 +776,7 @@ export function measureFrames(
     const selected = representative(seq, opt.mode)
     if (selected) phases.push(selected)
     if (shoot(opt.mode) && opt.direction === 'side') {
-      const result = shotMotion(seq, scale, mirrorKnees)
+      const result = shotMotion(seq, scale, mirrorKnees, reflectedReach)
       phases = result.phases
       extra = { ...extra, ...result.extra }
     }

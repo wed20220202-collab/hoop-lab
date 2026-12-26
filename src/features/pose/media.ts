@@ -387,6 +387,7 @@ export async function scan(
       { width, height, frames, start, end, kind: video ? 'video' : 'image', total },
       opt,
       mirrorKnees,
+      reflectedReach,
     )
     if (sideShot) {
       const torsoVerified = verified.has(result.detail.focus)
@@ -400,6 +401,7 @@ export async function scan(
             frames,
             verified,
             mirrorKnees,
+            reflectedReach,
             detector,
             signal,
             onProgress,
@@ -429,6 +431,7 @@ async function recheckArm(
   original: PoseFrame[],
   verified: Set<number>,
   mirrorKnees: ReadonlyMap<number, number>,
+  reflectedReach: ReadonlyMap<number, number>,
   detector: ReturnType<typeof createDetector>,
   signal: AbortSignal,
   onProgress: (progress: number, frame?: PoseFrame) => void,
@@ -494,6 +497,7 @@ async function recheckArm(
       { width, height, frames: corrected, start, end, kind: 'video', total },
       opt,
       mirrorKnees,
+      reflectedReach,
     )
     // Never switch to another movement or definition of the comparison frame.
     const next = refined.detail

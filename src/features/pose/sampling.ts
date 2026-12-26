@@ -3,10 +3,19 @@ import { clamp, project, round, side, visible, type Hand, type Point } from './m
 // Select exactly the same source timestamps regardless of decode/inference latency.
 // Round once here so the displayed timestamp and the one sent to the decoder agree.
 export function sampleTimes(start: number, end: number, independentImages = false) {
-  const step = Math.max(1 / 12, (end - start) / 180)
+  const duration = end - start
+  const step = Math.max(1 / 12, duration / 180)
+  // Keep the selected first frame. Anchor the rest to the video's clock so
+  // moving a trim handle does not shift every sample near the dip. Rounding
+  // to the nearest tick leaves at least half a step before the next sample.
+  // Preserve the original spacing for subsecond selections and clips that
+  // need a slower sampling rate to stay within the 180-frame budget.
+  const anchor = independentImages && duration >= 1 - 1e-10 && duration <= 15 + 1e-10
+    ? Math.round(start * 12)
+    : undefined
   const times: number[] = []
   for (let i = 0; i < 180; i++) {
-    const exact = start + i * step
+    const exact = i > 0 && anchor !== undefined ? (anchor + i) / 12 : start + i * step
     // Independent image inference uses two views of the decoded surface.
     // Never seek just before the intended frame boundary, e.g. 10/12 s
     // rounded to 0.8333 s can decode the previous frame on a 30 fps clip.

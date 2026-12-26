@@ -29,10 +29,37 @@ describe('sampling and side shot geometry', () => {
       const grid = sampleTimes(start, start + 3, true)
       expect(grid[0]).toBe(start)
       grid.forEach((t, i) => {
-        const exact = start + i / 12
+        const exact = i === 0 ? start : (Math.round(start * 12) + i) / 12
         expect(t).toBeGreaterThanOrEqual(exact - 1e-10)
         expect(t).toBeLessThan(exact + 0.0001)
       })
+    }
+  })
+  it('keeps interior side-shot timestamps unchanged when the trim handle moves', () => {
+    const end = 2.75
+    const full = sampleTimes(0, end, true)
+    for (const start of [0.01, 1 / 30, 0.04, 1 / 24, 0.06, 0.1, 0.32, 1.75]) {
+      const times = sampleTimes(start, end, true)
+      expect(times[0]).toBe(start)
+      expect(times[1] - start).toBeGreaterThanOrEqual(1 / 24 - 1e-10)
+      expect(times[1] - start).toBeLessThan(1 / 8 + 0.0001)
+      expect(times.slice(1)).toEqual(full.filter((t) => t >= times[1]))
+    }
+    expect(sampleTimes(0.04, end, true)).toContain(0.4167)
+    expect(sampleTimes(0.04, end, false)).not.toContain(0.4167)
+  })
+  it('preserves short selections, adaptive sampling and the exclusive end', () => {
+    expect(sampleTimes(0.04, 0.09, true)).toEqual([0.04])
+    expect(sampleTimes(0.04, 0.24, true)).toEqual([0.04, 0.1234, 0.2067])
+    expect(sampleTimes(0.04, 30.04, true)[1]).toBe(0.2067)
+    for (const length of [0.05, 0.999, 1, 15, 15.001, 30]) {
+      for (const start of [0, 0.001, 1 / 24, 0.07, 12.34, 90.123]) {
+        const grid = sampleTimes(start, start + length, true)
+        expect(grid.length).toBeLessThanOrEqual(180)
+        expect(grid[0]).toBe(start)
+        expect(grid.at(-1)!).toBeLessThan(start + length - 0.001)
+        expect(grid.every((t, i) => !i || t > grid[i - 1])).toBe(true)
+      }
     }
   })
   it('fixes the seek grid independent of inference time and uses the recorded timestamp', () => {

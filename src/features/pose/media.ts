@@ -2,6 +2,8 @@ import {
   analyze,
   checkPose,
   checkTrack,
+  corroboratedArm,
+  reviewIsolatedGap,
   errorText,
   measureFrames,
   reviewRelease,
@@ -353,6 +355,7 @@ export async function scan(
   let detector = createDetector(video && !sideShot, width, height, signal)
   const frames: PoseFrame[] = []
   const verified = new Set<number>()
+  const arms = new Set<number>()
   const weakWrists = new Map<number, Point[]>()
   const mirrorKnees = new Map<number, number>()
   const reflectedReach = new Map<number, number>()
@@ -387,6 +390,7 @@ export async function scan(
           if (reach != null) reflectedReach.set(t, reach)
           const torso = verifyTorso(frame.p, alternate[0], opt.hand, width, height)
           if (torso) {
+            if (corroboratedArm(frame.p, torso, alternate[0], opt.hand, width, height)) arms.add(t)
             frame.p = torso
             verified.add(frame.t)
             if (!visible(torso[15 + side(opt.hand)])) weakWrists.set(t, alternate[0])
@@ -474,6 +478,7 @@ export async function scan(
       if (result.metrics.timing != null && !reliableTiming(result.detail, timingFrames, opt.hand, interrupted))
         delete result.metrics.timing
       reviewRelease(result, opt, reflectedReach, timingFrames, mirrorKnees)
+      result = reviewIsolatedGap(result, opt, frames, verified, arms, reflectedReach, mirrorKnees, timingFrames)
       onProgress(1)
     }
     return result

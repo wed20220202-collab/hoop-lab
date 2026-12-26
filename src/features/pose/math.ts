@@ -636,8 +636,12 @@ export function reviewRelease(
     review.releaseReview = 'checked'
     return
   }
-  review.releaseReview = 'ambiguous'
-  detail.phases = detail.phases.filter((p) => p !== release && p.label !== 'フォロースルー')
+  withholdRelease(result)
+}
+
+function withholdRelease({ detail, metrics }: { detail: PoseDetail; metrics: Metrics }) {
+  if (detail.sideShot?.version === 3) detail.sideShot.releaseReview = 'ambiguous'
+  detail.phases = detail.phases.filter((p) => p.label !== 'リリース推定' && p.label !== 'フォロースルー')
   for (const key of releaseMetrics) delete metrics[key]
 }
 
@@ -952,6 +956,158 @@ export function shotMotion(
     extra.spread = round(sd(swings))
   }
   return { phases, extra }
+}
+
+// Compare arms on the same decoded image before and after torso refinement.
+// The reflection can corroborate the primary arm but never supplies its points.
+export function corroboratedArm(
+  pose: Point[],
+  torso: Point[],
+  mirrored: Point[] | undefined,
+  hand: Hand,
+  width: number,
+  height: number,
+) {
+  const limit = angleLimit('elbow')
+  if (limit == null || !mirrored) return false
+  const s = side(hand)
+  const distance = (a: XY, b: XY) => Math.hypot(a.x - b.x, a.y - b.y)
+  function arm(p: Point[], mirror = false) {
+    const points = [11, 13, 15, 23].map((i) => p[i + (mirror ? 1 - s : s)])
+    if (!points.every(visible) || points[2].y >= points[0].y) return
+    const xy = points.map((q) => project(q, width, height, mirror))
+    const scale = distance(xy[0], xy[3])
+    if (
+      scale <= height * 0.05 ||
+      Math.min(distance(xy[0], xy[1]), distance(xy[1], xy[2])) < minArmSegment * scale
+    )
+      return
+    const elbow = angle(xy[0], xy[1], xy[2])
+    if (elbow != null) return { xy, scale, elbow }
+  }
+  const other = arm(mirrored, true)
+  if (!other) return false
+  return [pose, torso].every((p) => {
+    const main = arm(p)
+    if (!main || Math.abs(main.elbow - other.elbow) > limit) return false
+    const tolerance = Math.min(main.scale, other.scale) * 0.2
+    return main.xy.every((v, j) => distance(v, other.xy[j]) <= tolerance)
+  })
+}
+
+// One unverified torso can pull an adjacent raised arm towards the ball.
+// Run after dip refinement so improving the overlay cannot change which
+// comparison frame or second-pass arm was accepted.
+export function reviewIsolatedGap(
+  result: ReturnType<typeof measureFrames>,
+  opt: Options,
+  raw: PoseFrame[],
+  verified: ReadonlySet<number>,
+  arms: ReadonlySet<number>,
+  mirror: ReadonlyMap<number, number>,
+  knees: KneeChecks,
+  original: PoseFrame[],
+) {
+  const d = result.detail,
+    review = d.sideShot
+  if (
+    !arms.size ||
+    review?.version !== 3 ||
+    !review.torsoVerified ||
+    !review.releaseReview ||
+    d.kind !== 'video' ||
+    opt.direction !== 'side' ||
+    !shoot(opt.mode) ||
+    !d.phases.some((p) => p.label === '沈み込み' && p.t === d.focus) ||
+    raw.length !== d.frames.length ||
+    raw.some((f, i) => f.t !== d.frames[i].t)
+  )
+    return result
+
+  const s = side(opt.hand)
+  const tolerance = 0.2
+  const height = (f: PoseFrame) => {
+    const q = sample(f, d.width, d.height, opt)
+    return shotPoint(q) ? reach(q) / q.scale : undefined
+  }
+  const supported = (f: PoseFrame) => {
+    if (!verified.has(f.t) || !arms.has(f.t)) return false
+    const h = height(f),
+      other = mirror.get(f.t)
+    return (
+      h != null && other != null && Math.min(h, other) > tolerance && Math.abs(h - other) <= tolerance
+    )
+  }
+  const adjacent = (l: number, r: number) =>
+    Math.min(l, r) > 0 && l + r <= 0.2 + 1e-9 && Math.max(l, r) <= 1.5 * Math.min(l, r)
+  const frames = d.frames.slice()
+  const release = d.phases.find((p) => p.label === 'リリース推定')?.t
+  let changed = false,
+    interrupted = false
+  for (let i = 1; i + 1 < frames.length; i++) {
+    const a = raw[i - 1],
+      f = raw[i],
+      b = raw[i + 1]
+    // Leave the entire dip recheck window and any accepted endpoint intact.
+    if (
+      f.t <= d.focus + 0.2 ||
+      f.t === release ||
+      !supported(f) ||
+      verified.has(a.t) === verified.has(b.t) ||
+      !adjacent(f.t - a.t, b.t - f.t)
+    )
+      continue
+    const step = verified.has(a.t) ? 1 : -1
+    const middle = raw[i + step],
+      far = raw[i + 2 * step]
+    if (
+      !far ||
+      !supported(far) ||
+      (mirror.get(middle.t) ?? 0) <= tolerance ||
+      !adjacent(Math.abs(middle.t - f.t), Math.abs(far.t - middle.t))
+    )
+      continue
+    const before = height(f),
+      after = height(frames[i])
+    if (
+      before == null ||
+      after == null ||
+      Math.abs(after - before) <= tolerance ||
+      Math.abs(after - mirror.get(f.t)!) <= tolerance
+    )
+      continue
+    const p = frames[i].p.slice()
+    for (const j of [13 + s, 15 + s]) p[j] = f.p[j]
+    frames[i] = { t: f.t, p }
+    changed = true
+    if (release != null && Math.min(f.t, middle.t) <= release) interrupted = true
+  }
+  if (!changed) return result
+
+  // Re-measure the displayed geometry. Keep only a single, unchanged attempt
+  // and never promote an ambiguous release on the strength of this repair.
+  const single = (list: PoseFrame[]) => {
+    const seq = list.map((f) => sample(f, d.width, d.height, opt))
+    const attempts = shotAttempts(seq, mean(seq.map((q) => q.scale).filter(Boolean)), knees, mirror)
+    return attempts.length === 1 && attempts[0].dip.t === d.focus
+  }
+  if (!single(d.frames) || !single(frames)) return result
+  const next = measureFrames({ ...d, frames }, opt, knees, mirror)
+  if (next.detail.focus !== d.focus) return result
+  next.detail.sideShot = { ...review }
+  reviewRelease(next, opt, mirror, original, knees)
+  if (next.detail.sideShot?.version !== 3 || !next.detail.sideShot.releaseReview) return result
+  if (review.releaseReview === 'ambiguous') withholdRelease(next)
+  const phases = next.detail.phases
+  if (
+    phases.length !== d.phases.length ||
+    phases.some((p, i) => p.label !== d.phases[i].label || p.t !== d.phases[i].t) ||
+    next.metrics.hold !== result.metrics.hold ||
+    next.metrics.extension !== result.metrics.extension
+  )
+    return result
+  if (interrupted || result.metrics.timing == null) delete next.metrics.timing
+  return next
 }
 
 type ArmReview = { verified: ReadonlySet<number>; interrupted: Set<number> }

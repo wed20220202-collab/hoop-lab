@@ -55,8 +55,40 @@ test('撮影、録画停止、時系列の推論、保存した映像の再生',
   await button('分析を開始').click()
   await expect(page.getByText('腰の上下幅', { exact: true })).toBeVisible({ timeout: 35000 })
   await expect(page.getByText('体幹角度のばらつき')).toBeVisible()
+  // Duplicate the local recording so both panes have exactly the same time range.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('HoopLab')
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const db = open.result
+          const tx = db.transaction('formAnalyses', 'readwrite')
+          const store = tx.objectStore('formAnalyses')
+          const read = store.getAll()
+          read.onsuccess = () => {
+            const [current] = read.result
+            store.add({ ...current, id: 'previous', at: current.at - 1000 })
+          }
+          tx.oncomplete = () => resolve()
+          tx.onabort = () => reject(tx.error)
+          db.close()
+        }
+      }),
+  )
   await page.reload()
   await page.locator('.ps-history>a').first().click()
+  await button('左右並列').click()
+  const videos = page.locator('.ps-pane video')
+  await expect(videos).toHaveCount(2)
+  const positions = () =>
+    videos.evaluateAll((nodes: HTMLVideoElement[]) =>
+      nodes.map((v) => (v.readyState >= 2 && !v.seeking ? v.currentTime : -1)),
+    )
+  await page.getByLabel('再生位置').press('Home')
+  await expect.poll(positions).toEqual([0, 0])
+  await button('1コマ進む').click()
+  await expect.poll(positions).toEqual([expect.closeTo(1 / 30, 4), expect.closeTo(1 / 30, 4)])
   await button('元動画').click()
   await button('再生').click()
   await expect

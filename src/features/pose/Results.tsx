@@ -74,6 +74,7 @@ function Pane({
   focus,
   reference,
   small = false,
+  playing = false,
 }: {
   analysis: Analysis
   blob?: Blob
@@ -86,6 +87,7 @@ function Pane({
   focus: boolean
   reference?: Analysis
   small?: boolean
+  playing?: boolean
 }) {
   const d = analysis.detail!,
     video = d.kind === 'video',
@@ -106,8 +108,12 @@ function Pane({
   const comparison = ghost?.frames.length ? nearest(ghost.frames, timeAt(ghost, progress)) : undefined
   useEffect(() => {
     const v = localRef.current
-    if (v && !v.seeking && Math.abs(v.currentTime - t) > 0.035) v.currentTime = t
-  }, [t])
+    if (!v || v.readyState === 0) return
+    // Throttle only during playback. While paused, a frame step or the last
+    // slider position must supersede a previous seek, even if it is still in flight.
+    if (playing && (v.seeking || Math.abs(v.currentTime - t) <= 0.035)) return
+    v.currentTime = t
+  }, [t, playing])
   useEffect(() => {
     const c = canvas.current
     if (!c) return
@@ -365,6 +371,7 @@ export default function Results({ analysis, history, compare, media, flipped, on
                     mirror={mirror}
                     focus={false}
                     small
+                    playing={player.running}
                   />
                 )}
               </div>

@@ -60,6 +60,7 @@ export type Overlay = {
   flagsOnly?: boolean
   primary?: boolean
   preview?: boolean
+  captured?: HTMLCanvasElement
 }
 
 export function draw(canvas: HTMLCanvasElement, o: Overlay) {
@@ -74,6 +75,15 @@ export function draw(canvas: HTMLCanvasElement, o: Overlay) {
   if (!c) return
   c.clearRect(0, 0, width, height)
   if (!o.frame) return
+  if (o.captured) {
+    c.save()
+    if (o.mirror) {
+      c.translate(width, 0)
+      c.scale(-1, 1)
+    }
+    c.drawImage(o.captured, 0, 0, width, height)
+    c.restore()
+  }
   const p = o.frame.p,
     s = side(o.hand),
     base = Math.min(width, height) / 350
@@ -197,7 +207,19 @@ export function draw(canvas: HTMLCanvasElement, o: Overlay) {
     c.fill()
     c.stroke()
   })
-  if (o.preview) return
+  if (o.preview) {
+    if (o.cue && o.joint != null && visible(p[joint])) {
+      const spot = points[joint]
+      const sign = spot.x > width / 2 ? -1 : 1
+      c.beginPath()
+      c.arc(spot.x, spot.y, 7 * base, 0, Math.PI * 2)
+      c.lineWidth = 2 * base
+      c.strokeStyle = orange
+      c.stroke()
+      tag(o.cue, { x: spot.x + sign * 10 * base, y: spot.y - 16 * base }, orange, sign)
+    }
+    return
+  }
   for (const j of new Set([13 + s, 25 + s, joint])) {
     if (compact && j === 13 + s) continue
     if (!joints[j] || (o.flagsOnly && j !== joint)) continue

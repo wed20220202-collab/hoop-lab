@@ -9,6 +9,7 @@ import {
   History,
   ImagePlus,
   LockKeyhole,
+  Radio,
   ScanLine,
   Shield,
   Target,
@@ -145,13 +146,13 @@ export default function Scan() {
   const [source, setSource] = useState<Source>()
   const [result, setResult] = useState<Analysis>()
   const [mirror, setMirror] = useState(false)
-  const [camera, setCamera] = useState(false)
+  const [camera, setCamera] = useState<'capture' | 'live'>()
   const [error, setError] = useState('')
   const file = useRef<HTMLInputElement>(null)
   const hand = dominant ?? profile?.hand ?? 'right'
   const record = id ? history?.find((a) => a.id === id) : result
   const close = useCallback((message?: string) => {
-    setCamera(false)
+    setCamera(undefined)
     setError(message ?? '')
   }, [])
   const reset = useCallback(() => {
@@ -199,21 +200,25 @@ export default function Scan() {
     )
   return (
     <div className="stack ps-root">
-      <div className="ps-between">
-        <div>
-          <p className="eyebrow">Form scan</p>
-          <h1>フォーム分析</h1>
+      {camera !== 'live' && (
+        <div className="ps-between">
+          <div>
+            <p className="eyebrow">Form scan</p>
+            <h1>フォーム分析</h1>
+          </div>
+          <span className="ps-lock">
+            <LockKeyhole size={14} />
+            端末内で処理
+          </span>
         </div>
-        <span className="ps-lock">
-          <LockKeyhole size={14} />
-          端末内で処理
-        </span>
-      </div>
+      )}
       {camera || source ? (
         <div className="ps-work stack">
-          <div className="ps-summary">
-            {modes[mode]}　・　{labelOf(hand)}利き　・　{direction === 'side' ? '真横' : '正面'}
-          </div>
+          {camera !== 'live' && (
+            <div className="ps-summary">
+              {modes[mode]}　・　{labelOf(hand)}利き　・　{direction === 'side' ? '真横' : '正面'}
+            </div>
+          )}
           {source ? (
             <Review
               source={source}
@@ -226,7 +231,14 @@ export default function Scan() {
               }}
             />
           ) : (
-            <CameraView hand={hand} onSource={accept} onClose={close} />
+            <CameraView
+              hand={hand}
+              mode={mode}
+              direction={direction}
+              live={camera === 'live'}
+              onSource={accept}
+              onClose={close}
+            />
           )}
         </div>
       ) : (
@@ -317,10 +329,22 @@ export default function Scan() {
               <div className="ps-source">
                 <button
                   type="button"
-                  className="btn primary"
+                  className="btn primary ps-live-start"
+                  aria-label="ライブ分析"
                   onClick={() => {
                     setError('')
-                    setCamera(true)
+                    setCamera('live')
+                  }}
+                >
+                  <Radio size={21} /> ライブ分析
+                  <span>録画せずに計測</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => {
+                    setError('')
+                    setCamera('capture')
                   }}
                 >
                   <Camera size={20} />

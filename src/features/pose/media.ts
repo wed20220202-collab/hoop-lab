@@ -238,7 +238,9 @@ export function createDetector(
       throw closed ? abort() : new Error(engineError)
     }
   }
-  return { detect, close, width: canvas.width, height: canvas.height }
+  // Valid until the next detect() or close(). The camera paints this frame
+  // together with its landmarks instead of overlaying them on a later image.
+  return { detect, close, width: canvas.width, height: canvas.height, captured: canvas }
 }
 export function seek(
   video: HTMLVideoElement,

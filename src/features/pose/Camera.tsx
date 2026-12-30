@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Camera, Circle, RefreshCcw, Square, X } from 'lucide-react'
+import { Camera, Circle, Radio, RefreshCcw, Square, X } from 'lucide-react'
 import { cameraStream, createDetector, maxClip, recordTypes, type Source } from './media'
-import { checkPose, type Hand } from './math'
+import { checkPose, modes, labelOf, type Options } from './math'
+import { liveFields, measureLive, staleMs, type LiveState } from './live'
+import LivePanel from './LivePanel'
 import { draw } from './overlay'
 
-type Props = {
-  hand: Hand
+type Props = Options & {
+  live: boolean
   onSource: (s: Source, mirror: boolean) => void
   onClose: (msg?: string) => void
 }
-export default function CameraView({ hand, onSource, onClose }: Props) {
+export default function CameraView({ mode, hand, direction, live, onSource, onClose }: Props) {
+  const opt = { mode, hand, direction }
+  const [reading, setReading] = useState<LiveState>()
+  const [selected, setSelected] = useState(() => liveFields(opt)[0].key)
+  const activeMetric = useRef(selected)
   const [front, setFront] = useState(false)
   const [ready, setReady] = useState(false)
   const [delay, setDelay] = useState(3)
@@ -49,6 +55,22 @@ export default function CameraView({ hand, onSource, onClose }: Props) {
     controller.current = job
     dead.current = false
     const video = ref.current!
+    const fields = liveFields({ mode, hand, direction })
+    let expiry: number | undefined
+    let last: LiveState | undefined
+    function clearLive(message: string) {
+      window.clearTimeout(expiry)
+      const canvas = overlay.current
+      if (canvas) canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
+      last = undefined
+      setReading(undefined)
+      setStatus(message)
+    }
+    function ended() {
+      if (job.signal.aborted) return
+      close()
+      onClose('カメラの映像が途切れました。カメラを開き直してください。')
+    }
     const onHidden = () => {
       if (document.hidden) {
         close()
@@ -57,7 +79,7 @@ export default function CameraView({ hand, onSource, onClose }: Props) {
     }
     document.addEventListener('visibilitychange', onHidden)
     async function open() {
-      setStatus('カメラを準備中')
+      clearLive('カメラを準備中')
       setReady(false)
       try {
         stream = await cameraStream(front)
@@ -65,6 +87,8 @@ export default function CameraView({ hand, onSource, onClose }: Props) {
           stream.getTracks().forEach((t) => t.stop())
           return
         }
+        for (const track of stream.getVideoTracks())
+          track.addEventListener('ended', ended, { signal: job.signal })
         video.srcObject = stream
         await video.play()
         if (job.signal.aborted) return
@@ -75,12 +99,65 @@ export default function CameraView({ hand, onSource, onClose }: Props) {
         if (!job.signal.aborted) onClose((e as Error).message)
         return
       }
-      const detector = createDetector(true, video.videoWidth, video.videoHeight, job.signal)
+      let width = video.videoWidth,
+        height = video.videoHeight
+      let detector = createDetector(true, width, height, job.signal)
+      let lastVideoTime = -1
       try {
         while (!job.signal.aborted && overlay.current) {
+          if (
+            video.readyState < 2 ||
+            !video.videoWidth ||
+            !video.videoHeight ||
+            (live && video.currentTime === lastVideoTime)
+          ) {
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            continue
+          }
+          if (width !== video.videoWidth || height !== video.videoHeight) {
+            clearLive('骨格を確認中')
+            width = video.videoWidth
+            height = video.videoHeight
+            setSize([width, height])
+            detector.close()
+            detector = createDetector(true, width, height, job.signal)
+          }
+          lastVideoTime = video.currentTime
           const t = performance.now()
           const poses = await detector.detect(video, t)
           if (job.signal.aborted || !overlay.current) break
+          if (live) {
+            const age = performance.now() - t
+            if (age >= staleMs || width !== video.videoWidth || height !== video.videoHeight) {
+              clearLive('映像の更新を待っています')
+            } else {
+              const next = measureLive(poses, t / 1000, width, height, { mode, hand, direction }, last)
+              if (typeof next === 'string') clearLive(next)
+              else {
+                last = next
+                const field = fields.find((item) => item.key === activeMetric.current) ?? fields[0]
+                const value = next.readings.at(-1)?.metrics[field.key]
+                draw(overlay.current, {
+                  width,
+                  height,
+                  mirror: front,
+                  hand,
+                  frame: next.frame,
+                  preview: true,
+                  captured: detector.captured,
+                  joint: value != null ? field.joint : undefined,
+                  cue: value != null ? field.name + ' ' + value + field.unit : undefined,
+                })
+                setReading(next)
+                setStatus('1人を検出')
+                window.clearTimeout(expiry)
+                expiry = window.setTimeout(() => clearLive('映像の更新を待っています'), staleMs - age)
+              }
+            }
+            // One in-flight inference. Slow devices always sample the latest available frame.
+            await new Promise((resolve) => setTimeout(resolve, Math.max(8, 1000 / 12 - age)))
+            continue
+          }
           const problem = checkPose(poses)
           setStatus(problem ?? '1人を検出')
           draw(overlay.current, {
@@ -94,7 +171,8 @@ export default function CameraView({ hand, onSource, onClose }: Props) {
           await new Promise((resolve) => setTimeout(resolve, 130))
         }
       } catch {
-        if (!job.signal.aborted) setStatus('プレビュー検出を利用できません。録画後に分析できます。')
+        if (!job.signal.aborted)
+          clearLive('骨格を検出できません。通信環境を確認してカメラを開き直してください。')
       } finally {
         detector.close()
       }
@@ -102,11 +180,12 @@ export default function CameraView({ hand, onSource, onClose }: Props) {
     void open()
     return () => {
       dead.current = true
+      window.clearTimeout(expiry)
       document.removeEventListener('visibilitychange', onHidden)
       stream?.getTracks().forEach((t) => t.stop())
       close()
     }
-  }, [close, front, hand, onClose])
+  }, [close, front, hand, mode, direction, live, onClose])
   function start() {
     const stream = ref.current?.srcObject as MediaStream
     if (!stream || !mime) return
@@ -194,35 +273,73 @@ export default function CameraView({ hand, onSource, onClose }: Props) {
     )
   }
   return (
-    <div className="card stack ps-camera">
+    <div className={'card stack ps-camera' + (live ? ' ps-camera-live' : '')}>
       <div className="ps-between">
-        <h2>カメラ撮影</h2>
+        {live ? (
+          <div className="ps-live-head">
+            <h1>
+              <Radio size={19} />
+              ライブ分析
+            </h1>
+            <span>
+              {modes[mode]} ・ {labelOf(hand)}利き ・ {direction === 'front' ? '正面' : '真横'}
+            </span>
+          </div>
+        ) : (
+          <h2>カメラ撮影</h2>
+        )}
         <button type="button" className="ps-icon" aria-label="カメラを閉じる" onClick={() => onClose()}>
           <X />
         </button>
       </div>
-      <div
-        className="ps-stage"
-        style={{ aspectRatio: size[0] / size[1], maxWidth: (size[0] / size[1]) * 50 + 'svh' }}
-      >
-        <video
-          ref={ref}
-          muted
-          playsInline
-          autoPlay
-          style={{ transform: front ? 'scaleX(-1)' : undefined }}
-        />
-        <canvas ref={overlay} />
-        {counter != null && <b className="ps-count">{counter}</b>}
-        {secs != null && <span className="ps-rec">● REC　{secs} 秒</span>}
+      <div className={live ? 'ps-live-view' : undefined}>
+        <div
+          className="ps-stage"
+          style={{
+            aspectRatio: size[0] / size[1],
+            maxWidth: live
+              ? 'calc(clamp(210px, 100svh - 500px, 44svh) * ' + size[0] / size[1] + ')'
+              : (size[0] / size[1]) * 50 + 'svh',
+          }}
+        >
+          <video
+            ref={ref}
+            muted
+            playsInline
+            autoPlay
+            style={{ transform: front ? 'scaleX(-1)' : undefined }}
+          />
+          <canvas ref={overlay} />
+          {counter != null && <b className="ps-count">{counter}</b>}
+          {secs != null && <span className="ps-rec">● REC　{secs} 秒</span>}
+        </div>
+        <div className={live ? 'ps-live-info' : undefined}>
+          <p className="ps-small" role="status" data-tracking={!!reading}>
+            {status}
+          </p>
+          {live && (
+            <LivePanel
+              opt={opt}
+              current={reading}
+              selected={selected}
+              select={(key) => {
+                activeMetric.current = key
+                setSelected(key)
+              }}
+            />
+          )}
+        </div>
       </div>
-      <p className="ps-small">{status}</p>
       <div className="ps-camera-controls">
         <button
           className="ps-icon"
           aria-label="前面・背面カメラ切替"
           disabled={!ready || busy}
-          onClick={() => setFront(!front)}
+          onClick={() => {
+            setReading(undefined)
+            setReady(false)
+            setFront(!front)
+          }}
         >
           <RefreshCcw />
         </button>
@@ -245,6 +362,15 @@ export default function CameraView({ hand, onSource, onClose }: Props) {
           <Camera />
         </button>
       </div>
+      {live && (
+        <div className="ps-live-help">
+          <p>ライブの数値は画面上の推定値です。ライブ分析だけでは映像や履歴は保存されません。</p>
+          {direction === 'front' && <p>正面の膝は投影角です。体幹は鉛直からの傾きです。</p>}
+          {mode === 'dribble' && <p>手首高は腰からの高低差を体幹長に対する割合で示します。</p>}
+          {mode === 'defense' && direction === 'front' && <p>足幅は肩幅に対する倍率です。</p>}
+          {mime && <p>録画後に「分析を開始」で、動作全体の分析や前回との比較ができます。</p>}
+        </div>
+      )}
       {mime ? (
         <>
           <div className="row">
@@ -268,7 +394,7 @@ export default function CameraView({ hand, onSource, onClose }: Props) {
         </>
       ) : (
         <p className="ps-small">
-          この端末では静止画のみ撮影できます。動画は標準のカメラで撮影し、ファイルから選んでください。
+          この端末ではブラウザから録画できません。動画は標準のカメラで撮影し、ファイルから選んでください。
         </p>
       )}
     </div>

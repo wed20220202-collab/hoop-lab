@@ -396,11 +396,10 @@ export function reviewElbowMetrics(d: PoseDetail, opt: Options, metrics: Metrics
 // A swinging knee can be more flexed than the knee under load. Do not
 // compare that step as the dip if the feet spread while the torso keeps
 // descending and the shooting arm is still folding into the set position.
-function steppingDip(d: PoseDetail, opt: Options, index: number) {
-  const release = d.phases.find((p) => p.label === 'リリース推定')?.t
-  if (release == null) return false
-  const dip = sample(d.frames[index], d.width, d.height, opt)
-  if (!shotPoint(dip) || !dip.left || !dip.right || reach(dip) >= 0) return false
+function stepBends(samples: Sample[], index: number, release: number) {
+  const bends: ShotPoint[] = []
+  const dip = samples[index]
+  if (!shotPoint(dip) || !dip.left || !dip.right || reach(dip) >= 0) return bends
   const { scale } = dip
   // Match the outer edges in image space. The detector can swap the feet as they cross.
   const low = Math.min(dip.left.x, dip.right.x)
@@ -408,10 +407,9 @@ function steppingDip(d: PoseDetail, opt: Options, index: number) {
   let peak = dip.knee
   let prior = false
   let last = dip.t
-  for (let j = index + 1; j < d.frames.length; j++) {
-    const f = d.frames[j]
-    if (f.t >= release || f.t - last > maxShotStep) break
-    const q = sample(f, d.width, d.height, opt)
+  for (let j = index + 1; j < samples.length; j++) {
+    const q = samples[j]
+    if (q.t >= release || q.t - last > maxShotStep) break
     if (!shotPoint(q) || !q.left || !q.right) break
     const left = Math.min(q.left.x, q.right.x)
     const right = Math.max(q.left.x, q.right.x)
@@ -424,17 +422,17 @@ function steppingDip(d: PoseDetail, opt: Options, index: number) {
       reach(q) - reach(dip) >= 0.18 * scale
     // Require consecutive observations and a renewed knee bend. Neither a
     // broad stance nor a single misplaced ankle establishes a second bend.
-    if (prior && step && peak - q.knee >= 9 && peak - dip.knee >= 9) return true
+    if (prior && step && peak - q.knee >= 9 && peak - dip.knee >= 9) bends.push(q)
     prior = step
     peak = Math.max(peak, q.knee)
-    last = f.t
+    last = q.t
   }
-  return false
+  return bends
 }
 
 // A missing arm restarts shot tracking even when both legs remain visible.
 // The first frame after that gap may already be part of the upward drive.
-// A user-selected first frame has no preceding gap.
+// A selected start has no preceding gap, but it can still show a step.
 export function interruptedDip(d: PoseDetail, opt: Options) {
   if (!shoot(opt.mode) || opt.direction !== 'side') return false
   if (d.kind !== 'video' || !d.phases.some((p) => p.label === '沈み込み' && p.t === d.focus))
@@ -442,14 +440,17 @@ export function interruptedDip(d: PoseDetail, opt: Options) {
   // Some older summaries have phases but no saved frame sequence.
   if (!d.frames?.length) return false
   const i = d.frames.findIndex((f) => f.t === d.focus)
-  if (i <= 0) return false
+  if (i < 0) return false
+  const seq = d.frames.map((f) => sample(f, d.width, d.height, opt))
+  const release = d.phases.find((p) => p.label === 'リリース推定')?.t
+  if (release != null && stepBends(seq, i, release).length) return true
+  if (i === 0) return false
   const prev = d.frames[i - 1]
-  if (d.focus - prev.t > maxShotStep || steppingDip(d, opt, i)) return true
+  if (d.focus - prev.t > maxShotStep) return true
   const s = side(opt.hand)
   if (visible(prev.p[13 + s]) && visible(prev.p[15 + s])) return false
 
   // Use the same final coordinates and torso scale for new and saved results.
-  const seq = d.frames.map((f) => sample(f, d.width, d.height, opt))
   const dip = seq[i]
   return shotPoint(dip) && legsRising(dip, seq[i - 1], mean(seq.map((q) => q.scale).filter(Boolean)))
 }
@@ -465,6 +466,37 @@ export function withoutShotPhases(d: PoseDetail, metrics: Metrics) {
     delete detail.sideShot.releaseReview
   }
   return { detail, metrics: kept }
+}
+
+// A truncated step can invalidate the comparison frame without changing
+// the number of observed motions. Never replace a stored count by a recount.
+export function withoutInterruptedDip(
+  d: PoseDetail,
+  opt: Options,
+  metrics: Metrics,
+  knees?: KneeChecks,
+  reflected?: ReadonlyMap<number, number>,
+) {
+  const safe = withoutShotPhases(d, metrics)
+  if (d.focus !== d.frames[0]?.t) return safe
+  const release = d.phases.find((p) => p.label === 'リリース推定')?.t
+  const review = d.sideShot
+  if (release == null || (review && (review.version !== 3 || review.releaseReview !== 'checked')))
+    return safe
+  const seq = d.frames.map((f) => sample(f, d.width, d.height, opt))
+  const scale = mean(seq.map((q) => q.scale).filter(Boolean))
+  const attempts = findAttempts(seq, scale, knees, reflected)
+  const first = attempts[0]
+  if (
+    !first ||
+    first.end.t !== release ||
+    attempts.length !== (metrics.attempts ?? 1) ||
+    !retryOpeningStep(seq, attempts, scale, knees, reflected) ||
+    conflictingExtension(seq.slice(first.index), scale, reflected ?? new Map())
+  )
+    return safe
+  safe.metrics.attempts = attempts.length
+  return safe
 }
 
 // Smoothing can put a rising wrist above the shoulder a sample early.
@@ -818,11 +850,12 @@ function liftedFrom(f: ShotPoint, dip: ShotPoint, scale: number) {
   )
 }
 
-function shotAttempts(
+function findAttempts(
   samples: Sample[],
   scale: number,
   mirrorKnees?: KneeChecks,
   reflectedReach?: ReadonlyMap<number, number>,
+  checkApproach = false,
 ) {
   const attempts: Attempt[] = []
   // A short pause near the forehead can precede the main elbow extension.
@@ -865,8 +898,14 @@ function shotAttempts(
     motion.push(f)
     motion = motion.filter((q) => f.t - q.t < 1.65)
     if (motion.length < 4 || f.wrist.y >= f.shoulder.y) continue
-    const minimum = motion.reduce((a, b) => (a.knee < b.knee ? a : b))
-    if (!liftedFrom(f, minimum, scale)) continue
+    let minimum = motion.reduce((a, b) => (a.knee < b.knee ? a : b))
+    const missed = !liftedFrom(f, minimum, scale)
+    if (missed) {
+      if (!checkApproach || attempts.length || !mirrorKnees || !reflectedReach) continue
+      const bend = liftAfterStep(motion, minimum, samples, index, scale, mirrorKnees, reflectedReach)
+      if (!bend) continue
+      minimum = bend
+    }
     const prev = motion[motion.length - 2]
     // A clip ending mid-rise cannot establish that extension has levelled off.
     const next = samples[index + 1]
@@ -874,7 +913,7 @@ function shotAttempts(
       continue
     // Keep the original release and require a complete rise from either frame.
     if (motion.indexOf(minimum) > motion.length - 3) continue
-    const candidate = dipAtBottom(motion, minimum, mirrorKnees)
+    const candidate = missed ? minimum : dipAtBottom(motion, minimum, mirrorKnees)
     const dip =
       candidate !== minimum &&
       motion.indexOf(candidate) <= motion.length - 3 &&
@@ -887,7 +926,13 @@ function shotAttempts(
     const arm = peakSpeed(rise, 'elbow'),
       leg = peakSpeed(rise, 'knee')
     if (!(arm.v > 0 && leg.v > 0)) continue
-    const attempt = { motion, dip, end: f, index, timing: round((arm.t - leg.t) * 1000, 0) }
+    const attempt = {
+      motion: missed ? rise : motion,
+      dip,
+      end: f,
+      index,
+      timing: round((arm.t - leg.t) * 1000, 0),
+    }
     const earlier = attempts.at(-1)
     if (
       earlier &&
@@ -901,6 +946,142 @@ function shotAttempts(
     motion = []
   }
   return attempts
+}
+
+// Drop the opening sample only for a consistency check. A changed endpoint,
+// a changed count or a different later dip means we found a different motion.
+function retryOpeningStep(
+  samples: Sample[],
+  attempts: Attempt[],
+  scale: number,
+  knees?: KneeChecks,
+  reflected?: ReadonlyMap<number, number>,
+) {
+  const first = attempts[0]
+  if (!first || first.dip !== samples[0] || !stepBends(samples, 0, first.end.t).length) return
+  const retry = findAttempts(samples.slice(1), scale, knees, reflected)
+  if (
+    retry.length !== attempts.length ||
+    attempts.some((a, i) => a.end !== retry[i].end || (i > 0 && a.dip !== retry[i].dip))
+  )
+    return
+  return retry[0]
+}
+
+// The landing of the foot must be followed by a second bend, bracketed by
+// higher hips and straighter knees. Check the bend in the reflection too.
+function confirmedBend(
+  motion: ShotPoint[],
+  start: ShotPoint,
+  dip: ShotPoint,
+  scale: number,
+  knees: KneeChecks,
+) {
+  const i = motion.indexOf(dip),
+    j = motion.indexOf(start)
+  const left = motion[i - 1],
+    right = motion[i + 1]
+  if (
+    j < 0 ||
+    i < j + 2 ||
+    !right ||
+    Math.max(left.hip.y, right.hip.y) >= dip.hip.y ||
+    Math.min(left.knee, right.knee) <= dip.knee ||
+    dip.hip.y < start.hip.y + hipRise * scale ||
+    dip.shoulder.y < start.shoulder.y + hipRise * scale ||
+    start.elbow - dip.elbow < 20 ||
+    reach(dip) - reach(start) < 0.18 * scale
+  )
+    return false
+  const peak = motion.slice(j + 1, i).reduce((a, b) => (a.knee > b.knee ? a : b))
+  const high = knees.get(peak.t),
+    low = knees.get(dip.t),
+    limit = angleLimit('knee')
+  return (
+    peak.knee >= Math.max(start.knee, dip.knee) + 9 &&
+    high != null &&
+    low != null &&
+    limit != null &&
+    Math.abs(high - peak.knee) <= limit &&
+    Math.abs(low - dip.knee) <= limit &&
+    high - low >= 9
+  )
+}
+
+// A swinging knee and an already open elbow can hide the first shot.
+// Only accept a unique second bend followed by a clear push and a high
+// wrist that has started to descend in both views.
+function liftAfterStep(
+  motion: ShotPoint[],
+  start: ShotPoint,
+  samples: Sample[],
+  index: number,
+  scale: number,
+  knees: KneeChecks,
+  reflected: ReadonlyMap<number, number>,
+) {
+  const end = motion[motion.length - 1],
+    prev = motion[motion.length - 2]
+  if (end.elbow - start.elbow >= 20 || !legsRising(end, start, scale)) return
+  const next = samples[index + 1],
+    tail = samples[index + 2]
+  if (!next || !tail || !shotPoint(next) || !shotPoint(tail) || tail.t - end.t > maxShotStep) return
+  const bends = stepBends(motion, motion.indexOf(start), end.t).filter(
+    (q) => q !== prev && liftedFrom(end, q, scale) && confirmedBend(motion, start, q, scale, knees),
+  )
+  if (bends.length !== 1) return
+  const dip = bends[0]
+  if (end.elbow - dip.elbow < 40 || prev.elbow - dip.elbow < 20 || prev.elbow >= end.elbow) return
+  if ([next, tail].some((q) => q.elbow > end.elbow + 1.5 || q.elbow < end.elbow - 12)) return
+  const follows = (height: (q: ShotPoint) => number) =>
+    [prev, end, next, tail].every((q) => height(q) > 0.2) &&
+    height(end) - height(tail) >= 0.08 &&
+    height(next) <= height(end) + 0.03
+  if (follows((q) => reach(q) / scale) && follows((q) => reflected.get(q.t) ?? 0)) return dip
+}
+
+function shotAttempts(
+  samples: Sample[],
+  scale: number,
+  knees?: KneeChecks,
+  reflected?: ReadonlyMap<number, number>,
+) {
+  const attempts = findAttempts(samples, scale, knees, reflected)
+  if (!knees?.size) return attempts
+  const retry = retryOpeningStep(samples, attempts, scale, knees, reflected)
+  const first = attempts[0]
+  if (retry && confirmedBend(first.motion, first.dip, retry.dip, scale, knees)) {
+    // The approach was clipped. Keep the original endpoint index and all
+    // subsequent shots. Do not invent a setup pose from the truncated step.
+    attempts[0] = {
+      ...first,
+      dip: retry.dip,
+      timing: retry.timing,
+      motion: retry.motion.slice(retry.motion.indexOf(retry.dip)),
+    }
+  }
+  if (retry || !reflected?.size) return attempts
+
+  // A recovered shot must precede every existing one, with a visible hand
+  // reset before the next dip. Never move or merge existing shots here.
+  const recovered = findAttempts(samples, scale, knees, reflected, true)
+  if (
+    recovered.length !== attempts.length + 1 ||
+    attempts.some((a, i) => a.dip !== recovered[i + 1].dip || a.end !== recovered[i + 1].end)
+  )
+    return attempts
+  if (first) {
+    const between = samples.slice(recovered[0].index + 1, samples.indexOf(first.dip))
+    const lowered = (q: Sample) => shotPoint(q) && reach(q) < 0 && (reflected.get(q.t) ?? 0) < 0
+    if (
+      !between.some(
+        (q, i) =>
+          i > 0 && q.t - between[i - 1].t <= maxShotStep && lowered(q) && lowered(between[i - 1]),
+      )
+    )
+      return attempts
+  }
+  return recovered
 }
 
 export function shotMotion(
@@ -1274,6 +1455,7 @@ export function measureFrames(
   )
   const detail = { ...input, frames, phases, focus }
   const metrics = reviewElbowMetrics(detail, opt, { ...m, ...extra })
-  if (interruptedDip(detail, opt)) return { ...withoutShotPhases(detail, metrics), confidence }
+  if (interruptedDip(detail, opt))
+    return { ...withoutInterruptedDip(detail, opt, metrics, mirrorKnees, reflectedReach), confidence }
   return { detail, metrics, confidence }
 }

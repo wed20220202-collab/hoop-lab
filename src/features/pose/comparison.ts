@@ -3,7 +3,7 @@ import {
   compactArm,
   reviewElbowMetrics,
   interruptedDip,
-  withoutShotPhases,
+  withoutInterruptedDip,
   metricDelta,
   metricInfo,
   releaseMetrics,
@@ -19,7 +19,7 @@ function interruptedShot(a: Analysis) {
 export function reviewShot(a: Analysis): Analysis {
   if (!a.detail) return a
   const metrics = reviewElbowMetrics(a.detail, a, a.metrics)
-  if (interruptedShot(a)) return { ...a, ...withoutShotPhases(a.detail, metrics) }
+  if (interruptedShot(a)) return { ...a, ...withoutInterruptedDip(a.detail, a, metrics) }
   return a.metrics === metrics ? a : { ...a, metrics }
 }
 

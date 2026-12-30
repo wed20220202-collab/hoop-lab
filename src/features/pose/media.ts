@@ -566,6 +566,7 @@ async function recheckArm(
     const next = refined.detail
     if (
       next.focus !== focus ||
+      refined.metrics.attempts !== first.metrics.attempts ||
       next.phases.length !== phases.length ||
       phases.some((p, i) => p.label !== next.phases[i].label || p.t !== next.phases[i].t)
     )
